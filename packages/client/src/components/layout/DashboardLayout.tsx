@@ -228,7 +228,7 @@ export function DashboardLayout() {
           onClick={toggleCollapsed}
           title={collapsed ? tr("Expand sidebar") : tr("Collapse sidebar")}
           aria-label={collapsed ? tr("Expand sidebar") : tr("Collapse sidebar")}
-          className="absolute top-20 -right-3 z-10 flex h-6 w-6 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-sm hover:bg-gray-50 hover:text-gray-700"
+          className="absolute top-1/2 -right-3 z-10 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-sm hover:bg-gray-50 hover:text-gray-700"
         >
           {collapsed ? (
             <ChevronRight className="h-4 w-4" />
