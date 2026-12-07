@@ -10,9 +10,11 @@ import {
   Users,
   Coins,
   Edit,
+  Trash2,
   ChevronRight,
 } from "lucide-react";
-import { apiGet, apiPost, apiPut } from "@/api/client";
+import { apiGet, apiPost, apiPut, apiDelete } from "@/api/client";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useAuthStore } from "@/lib/auth-store";
 import type { NominationProgram, PaginatedResponse, NominationFrequency } from "@emp-rewards/shared";
 import { tr } from "@/lib/i18n";
@@ -37,6 +39,24 @@ export function NominationProgramsPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingProgram, setEditingProgram] = useState<NominationProgram | null>(null);
   const [formLoading, setFormLoading] = useState(false);
+  const [deletingProgram, setDeletingProgram] = useState<NominationProgram | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const handleDelete = async () => {
+    if (!deletingProgram || deleteLoading) return;
+    setDeleteLoading(true);
+    setDeleteError(null);
+    try {
+      await apiDelete(`/nominations/programs/${deletingProgram.id}`);
+      setDeletingProgram(null);
+      await fetchPrograms();
+    } catch (err: any) {
+      setDeleteError(err.response?.data?.error?.message || tr("Failed to delete program"));
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
 
   // Form state
   const [formData, setFormData] = useState({
@@ -141,6 +161,17 @@ export function NominationProgramsPage() {
 
   return (
     <div className="space-y-6">
+      <ConfirmDialog
+        open={!!deletingProgram}
+        title={tr("Permanently delete program?")}
+        message={`${deletingProgram?.name || ""}: ${tr("This permanently deletes the program and all linked nominations. Previously awarded points remain unchanged. This cannot be undone.")}${deleteError ? ` ${deleteError}` : ""}`}
+        confirmLabel={tr("Delete permanently")}
+        cancelLabel={tr("Cancel")}
+        tone="danger"
+        loading={deleteLoading}
+        onConfirm={handleDelete}
+        onCancel={() => { if (!deleteLoading) setDeletingProgram(null); }}
+      />
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -217,6 +248,16 @@ export function NominationProgramsPage() {
 
                       {tr("Inactive")}
                     </span>
+                  )}
+                  {isAdmin && (
+                    <button
+                      onClick={() => { setDeleteError(null); setDeletingProgram(program); }}
+                      aria-label={`${tr("Delete program")}: ${program.name}`}
+                      title={tr("Delete program")}
+                      className="rounded p-1 text-red-500 hover:bg-red-50 hover:text-red-700 transition-colors"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   )}
                   {isAdmin && (
                     <button

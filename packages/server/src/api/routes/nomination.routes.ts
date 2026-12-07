@@ -21,6 +21,20 @@ const router = Router();
 // All routes require authentication
 router.use(authenticate);
 
+router.delete(
+  "/programs/:id",
+  authorize("org_admin", "hr_admin", "super_admin"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { id } = idParamSchema.parse(req.params);
+      await nominationService.deleteProgram(req.user!.empcloudOrgId, id);
+      res.json({ success: true, data: null });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 // ---------------------------------------------------------------------------
 // PROGRAMS
 // ---------------------------------------------------------------------------

@@ -10,6 +10,7 @@ const mockDB = {
   findMany: vi.fn(),
   findById: vi.fn(),
   update: vi.fn(),
+  updateMany: vi.fn(),
   delete: vi.fn(),
   deleteMany: vi.fn(),
   count: vi.fn(),
@@ -60,7 +61,7 @@ vi.mock("../milestone/milestone.service", () => ({
   checkMilestones: vi.fn().mockResolvedValue([]),
 }));
 
-import { sendKudos, listKudos, deleteKudos, addReaction, getKudos } from "./kudos.service";
+import { sendKudos, listKudos, deleteKudos, editKudos, addReaction, getKudos } from "./kudos.service";
 import * as pointsService from "../points/points.service";
 
 // ---------------------------------------------------------------------------
@@ -70,6 +71,39 @@ import * as pointsService from "../points/points.service";
 const ORG_ID = 1;
 const SENDER_ID = 10;
 const RECEIVER_ID = 20;
+
+describe("editKudos ownership", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("updates only the sender's message without awarding points again", async () => {
+    mockDB.findOne.mockResolvedValue(makeKudos());
+    await editKudos(ORG_ID, "kudos-1", SENDER_ID, "Updated thanks");
+    expect(mockDB.findOne).toHaveBeenCalledWith("kudos", { id: "kudos-1", organization_id: ORG_ID });
+    expect(mockDB.updateMany).toHaveBeenCalledWith("kudos", {
+      id: "kudos-1", organization_id: ORG_ID, sender_id: SENDER_ID,
+    }, { message: "Updated thanks" });
+    expect(pointsService.earnPoints).not.toHaveBeenCalled();
+    expect(pointsService.spendPoints).not.toHaveBeenCalled();
+  });
+
+  it("rejects a recipient or administrator who is not the sender", async () => {
+    mockDB.findOne.mockResolvedValue(makeKudos());
+    await expect(editKudos(ORG_ID, "kudos-1", RECEIVER_ID, "Changed")).rejects.toThrow("Only the sender");
+    expect(mockDB.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects missing or other-organization kudos", async () => {
+    mockDB.findOne.mockResolvedValue(null);
+    await expect(editKudos(99, "kudos-1", SENDER_ID, "Changed")).rejects.toThrow("not found");
+    expect(mockDB.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("never edits system kudos", async () => {
+    mockDB.findOne.mockResolvedValue(makeKudos({ sender_id: 0 }));
+    await expect(editKudos(ORG_ID, "kudos-1", 0, "Changed")).rejects.toThrow("Only the sender");
+    expect(mockDB.updateMany).not.toHaveBeenCalled();
+  });
+});
 
 function makeKudos(overrides: Record<string, any> = {}) {
   return {
