@@ -5,6 +5,8 @@
 // ============================================================================
 
 export interface QueryOptions {
+  search?: string;
+  searchFields?: string[];
   page?: number;
   limit?: number;
   sort?: { field: string; order: "asc" | "desc" };
