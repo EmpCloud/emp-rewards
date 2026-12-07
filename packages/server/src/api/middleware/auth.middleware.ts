@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
+import { timingSafeEqual } from "node:crypto";
 import { config } from "../../config";
 import { AppError } from "../../utils/errors";
 import {
@@ -32,18 +33,28 @@ declare global {
 }
 
 export function authenticate(req: Request, _res: Response, next: NextFunction) {
-  // Internal service bypass for dashboard widget data fetching
+  // The dashboard service can only read aggregate widget data, never act as
+  // an administrator on business endpoints.
   const internalService = req.headers["x-internal-service"];
   const internalSecret = req.headers["x-internal-secret"];
   const expectedSecret = process.env.INTERNAL_SERVICE_SECRET || "";
-  if (internalService === "empcloud-dashboard" && expectedSecret && internalSecret === expectedSecret) {
+  if (internalService === "empcloud-dashboard") {
+    const provided = typeof internalSecret === "string" ? Buffer.from(internalSecret) : Buffer.alloc(0);
+    const expected = Buffer.from(expectedSecret);
+    if (!expected.length || provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+      return next(new AppError(401, "UNAUTHORIZED", "Invalid internal service credentials"));
+    }
+    const path = (req.originalUrl || req.url || "").split("?")[0];
+    if (req.method !== "GET" || !["/api/v1/analytics/dashboard", "/api/v1/analytics/overview"].includes(path)) {
+      return next(new AppError(403, "FORBIDDEN", "Internal service is not allowed on this endpoint"));
+    }
     const orgId = Number(req.query.organization_id);
-    if (orgId) {
+    if (Number.isSafeInteger(orgId) && orgId > 0) {
       req.user = {
         empcloudUserId: 0,
         empcloudOrgId: orgId,
         rewardsProfileId: null,
-        role: "org_admin",
+        role: "employee",
         email: "system@empcloud.internal",
         firstName: "System",
         lastName: "Service",
@@ -51,16 +62,15 @@ export function authenticate(req: Request, _res: Response, next: NextFunction) {
       };
       return next();
     }
+    return next(new AppError(400, "INVALID_ORGANIZATION", "A valid organization_id is required"));
   }
 
   const header = req.headers.authorization;
-  const queryToken = req.query.token as string | undefined;
-
-  if (!header?.startsWith("Bearer ") && !queryToken) {
+  if (!header?.startsWith("Bearer ")) {
     return next(new AppError(401, "UNAUTHORIZED", "Missing or invalid authorization header"));
   }
 
-  const token = queryToken || header!.slice(7);
+  const token = header.slice(7);
 
   // Shared API-key path — an `empc_` token is an opaque key minted in EmpCloud,
   // not a JWT. Validate it against the shared EmpCloud `api_keys` table and
@@ -72,7 +82,8 @@ export function authenticate(req: Request, _res: Response, next: NextFunction) {
   }
 
   try {
-    const payload = jwt.verify(token, config.jwt.secret) as AuthPayload;
+    const payload = jwt.verify(token, config.jwt.secret, { algorithms: ["HS256"] }) as AuthPayload;
+    if (!payload || typeof payload !== "object") return next(new AppError(401, "INVALID_TOKEN", "Invalid access token claims"));
     // Issue #21 — Tokens minted by EmpCloud SSO carry empcloudOrgId /
     // empcloudUserId as strings (mysql2 returns BIGINT as string when the
     // EmpCloud server signs the payload, jsonwebtoken preserves it). Every
@@ -86,6 +97,15 @@ export function authenticate(req: Request, _res: Response, next: NextFunction) {
     }
     if (payload.empcloudUserId != null) {
       (payload as any).empcloudUserId = Number(payload.empcloudUserId);
+    }
+    if (typeof payload.role !== "string") {
+      return next(new AppError(401, "INVALID_TOKEN", "Invalid access token claims"));
+    }
+    payload.role = mapEmpCloudRole(payload.role);
+    if (!Number.isSafeInteger(payload.empcloudUserId) || payload.empcloudUserId <= 0 ||
+        !Number.isSafeInteger(payload.empcloudOrgId) || payload.empcloudOrgId <= 0 ||
+        !["super_admin", "org_admin", "hr_admin", "hr_manager", "employee"].includes(payload.role)) {
+      return next(new AppError(401, "INVALID_TOKEN", "Invalid access token claims"));
     }
     req.user = payload;
     next();
@@ -101,7 +121,7 @@ export function authenticate(req: Request, _res: Response, next: NextFunction) {
  * Map an EmpCloud role string to an emp-rewards role. Mirrors the SSO login
  * mapping: HR-side admins keep elevated scope, everyone else is an employee.
  */
-function mapEmpCloudRole(role: string): AuthPayload["role"] {
+export function mapEmpCloudRole(role: string): AuthPayload["role"] {
   const roleMap: Record<string, AuthPayload["role"]> = {
     super_admin: "super_admin",
     org_admin: "org_admin",
@@ -132,11 +152,18 @@ async function authenticateApiKey(rawKey: string, req: Request, next: NextFuncti
       return next(new AppError(401, "INVALID_API_KEY", "API key owner not found or inactive"));
     }
 
+    if (Number(key.organization_id) !== Number(ecUser.organization_id)) {
+      return next(new AppError(401, "INVALID_API_KEY", "API key tenant binding is invalid"));
+    }
+
     const ecOrg = await findOrgById(ecUser.organization_id);
+    if (!ecOrg || !ecOrg.is_active) {
+      return next(new AppError(401, "INVALID_API_KEY", "API key organization is inactive"));
+    }
 
     req.user = {
-      empcloudUserId: ecUser.id,
-      empcloudOrgId: ecUser.organization_id,
+      empcloudUserId: Number(ecUser.id),
+      empcloudOrgId: Number(ecUser.organization_id),
       rewardsProfileId: null,
       role: mapEmpCloudRole(ecUser.role),
       email: ecUser.email,

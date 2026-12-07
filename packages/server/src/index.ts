@@ -8,6 +8,7 @@ import helmet from "helmet";
 import morgan from "morgan";
 import compression from "compression";
 import { config } from "./config";
+import { isAllowedOrigin } from "./config/origins";
 import { initDB, closeDB } from "./db/adapters";
 import { initEmpCloudDB, migrateEmpCloudDB, closeEmpCloudDB } from "./db/empcloud";
 import { logger } from "./utils/logger";
@@ -68,22 +69,7 @@ app.use((req, res, next) =>
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      if (config.cors.origin === "*") return callback(null, true);
-      // Allow empcloud.com subdomains (production & test)
-      if (origin.endsWith(".empcloud.com") && origin.startsWith("https://")) {
-        return callback(null, true);
-      }
-      if (
-        config.env === "development" &&
-        (origin.startsWith("http://localhost") ||
-          origin.startsWith("http://127.0.0.1") ||
-          origin.endsWith(".ngrok-free.dev"))
-      ) {
-        return callback(null, true);
-      }
-      const allowed = config.cors.origin.split(",").map((s) => s.trim());
-      if (allowed.includes(origin)) return callback(null, true);
+      if (isAllowedOrigin(origin, config.env, config.cors.origin)) return callback(null, true);
       callback(new Error("Not allowed by CORS"));
     },
     credentials: true,
