@@ -4,6 +4,7 @@ interface ConfirmDialogProps {
   open: boolean;
   title: string;
   message: string;
+  error?: string | null;
   confirmLabel?: string;
   cancelLabel?: string;
   /** "danger" renders a red confirm button; "primary" renders amber. */
@@ -21,6 +22,7 @@ export function ConfirmDialog({
   open,
   title,
   message,
+  error,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   tone = "primary",
@@ -40,6 +42,7 @@ export function ConfirmDialog({
       <div className="w-full max-w-sm rounded-xl bg-white p-6 shadow-xl">
         <h3 className="text-lg font-semibold text-gray-900">{title}</h3>
         <p className="mt-2 text-sm text-gray-600">{message}</p>
+        {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
         <div className="mt-5 flex justify-end gap-3">
           <button
             onClick={onCancel}

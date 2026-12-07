@@ -11,6 +11,7 @@ const mockDB = {
   findById: vi.fn(),
   update: vi.fn(),
   updateMany: vi.fn(),
+  transaction: vi.fn(),
   delete: vi.fn(),
   deleteMany: vi.fn(),
   count: vi.fn(),
@@ -239,47 +240,63 @@ describe("kudos.service", () => {
   // deleteKudos — points reversed
   // -------------------------------------------------------------------------
   describe("deleteKudos", () => {
-    it("should delete kudos and reverse points", async () => {
-      mockDB.findById.mockResolvedValue(makeKudos({ points: 50 }));
-      mockDB.delete.mockResolvedValue(true);
+    const raw = vi.fn();
+    beforeEach(() => {
+      raw.mockReset();
+      mockDB.transaction.mockImplementation(async (fn: any) => fn({ raw }));
+    });
 
+    it("reverses actual credits even when the available balance is insufficient", async () => {
+      raw.mockResolvedValue([[], {}])
+        .mockResolvedValueOnce([[makeKudos()], {}])
+        .mockResolvedValueOnce([[{ user_id: RECEIVER_ID, outstanding: 10 }], {}])
+        .mockResolvedValueOnce([[{ id: "balance-1", current_balance: 2 }], {}]);
       await deleteKudos(ORG_ID, "kudos-1", SENDER_ID);
-
-      // Points reversed for receiver
-      expect(pointsService.spendPoints).toHaveBeenCalledWith(
-        ORG_ID,
-        RECEIVER_ID,
-        50,
-        expect.any(String),
-        "kudos",
-        "kudos-1",
-        expect.stringContaining("reversed"),
-      );
-
-      // Sender bonus reversed (10% of 50 = 5)
-      expect(pointsService.spendPoints).toHaveBeenCalledWith(
-        ORG_ID,
-        SENDER_ID,
-        5,
-        expect.any(String),
-        "kudos",
-        "kudos-1",
-        expect.stringContaining("reversed"),
-      );
-
-      expect(mockDB.delete).toHaveBeenCalledWith("kudos", "kudos-1");
+      expect(raw).toHaveBeenCalledWith(expect.stringContaining("FOR UPDATE"), ["kudos-1", ORG_ID]);
+      expect(raw).toHaveBeenCalledWith(expect.stringContaining("UPDATE point_balances"), [10, 10, "balance-1", ORG_ID]);
+      expect(raw).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO point_transactions"),
+        expect.arrayContaining([-10, -8]));
+      expect(raw).toHaveBeenLastCalledWith("DELETE FROM kudos WHERE id = ? AND organization_id = ?", ["kudos-1", ORG_ID]);
+      expect(pointsService.spendPoints).not.toHaveBeenCalled();
     });
 
-    it("should throw ForbiddenError if non-sender tries to delete", async () => {
-      mockDB.findById.mockResolvedValue(makeKudos());
+    it("does not invent deductions for legacy kudos without ledger credits", async () => {
+      raw.mockResolvedValue([[], {}])
+        .mockResolvedValueOnce([[makeKudos({ points: 100 })], {}]);
+      await deleteKudos(ORG_ID, "kudos-1", SENDER_ID);
+      expect(raw).toHaveBeenCalledTimes(3);
+    });
 
+    it("uses the outstanding ledger amount after a previous partial reversal", async () => {
+      raw.mockResolvedValue([[], {}])
+        .mockResolvedValueOnce([[makeKudos({ points: 50 })], {}])
+        .mockResolvedValueOnce([[{ user_id: SENDER_ID, outstanding: 5 }], {}])
+        .mockResolvedValueOnce([[{ id: "sender-balance", current_balance: 0 }], {}]);
+      await deleteKudos(ORG_ID, "kudos-1", SENDER_ID);
+      expect(raw).toHaveBeenCalledWith(expect.stringContaining("SUM(amount)"), expect.any(Array));
+      expect(raw).toHaveBeenCalledWith(expect.stringContaining("UPDATE point_balances"), [5, 5, "sender-balance", ORG_ID]);
+    });
+
+    it("rejects non-senders before reading or changing points", async () => {
+      raw.mockResolvedValueOnce([[makeKudos()], {}]);
       await expect(deleteKudos(ORG_ID, "kudos-1", 999)).rejects.toThrow("sender");
+      expect(raw).toHaveBeenCalledTimes(1);
     });
 
-    it("should throw NotFoundError for missing kudos", async () => {
-      mockDB.findById.mockResolvedValue(null);
+    it("rejects missing or already deleted kudos without another reversal", async () => {
+      raw.mockResolvedValueOnce([[], {}]);
+      await expect(deleteKudos(ORG_ID, "kudos-1", SENDER_ID)).rejects.toThrow("not found");
+      expect(raw).toHaveBeenCalledTimes(1);
+    });
 
-      await expect(deleteKudos(ORG_ID, "nope", SENDER_ID)).rejects.toThrow("not found");
+    it("aborts the transaction on a ledger failure without deleting kudos", async () => {
+      raw.mockResolvedValueOnce([[makeKudos()], {}])
+        .mockResolvedValueOnce([[{ user_id: RECEIVER_ID, outstanding: 10 }], {}])
+        .mockResolvedValueOnce([[{ id: "balance-1", current_balance: 10 }], {}])
+        .mockResolvedValueOnce([{}, {}])
+        .mockRejectedValueOnce(new Error("ledger unavailable"));
+      await expect(deleteKudos(ORG_ID, "kudos-1", SENDER_ID)).rejects.toThrow("ledger unavailable");
+      expect(raw).not.toHaveBeenCalledWith(expect.stringContaining("DELETE FROM kudos"), expect.anything());
     });
   });
 

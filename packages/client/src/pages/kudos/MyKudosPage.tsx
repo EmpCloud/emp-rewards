@@ -189,7 +189,8 @@ export function MyKudosPage() {
       <ConfirmDialog
         open={!!deletingKudos}
         title={tr("Delete kudos?")}
-        message={`${tr("This permanently deletes your kudos and reverses its awarded points and sender bonus. This cannot be undone.")}${deleteError ? ` ${deleteError}` : ""}`}
+        error={deleteError}
+        message={tr("This permanently deletes your kudos and reverses its credited points and sender bonus. Already-spent points may leave a negative balance. This cannot be undone.")}
         confirmLabel={tr("Delete")}
         cancelLabel={tr("Cancel")}
         tone="danger"
