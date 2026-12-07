@@ -373,6 +373,31 @@ All endpoints under `/api/v1/`. Server runs on port **4600**.
 
 BullMQ background workers cover badge evaluation, leaderboard refresh, celebration detection, milestone triggers, and challenge completion. Manual and automated testing covers all 18 route modules and 17 service modules.
 
+### Local UI and security checks
+
+Run `pnpm exec playwright test --config playwright.audit.config.ts` for isolated
+dashboard and catalog checks. These tests mock API traffic and do not modify
+live rewards, points, or recognition records. Test artifacts are written to `logs/`.
+
+SSO requires `EMPCLOUD_SSO_PUBLIC_KEY` (the provider's RSA public key) and
+`EMPCLOUD_SSO_CLIENT_ID` (defaults to `emp-rewards`). Set `EMPCLOUD_SSO_ISSUER`
+to the issuer used by EMP Cloud. The signed token must contain a live `jti`,
+the correct `client_id` and `org_id`, and a future expiration. Its OAuth token
+record must match the user, organization, and client and must not be revoked.
+Missing configuration, expired sessions, and database outages reject SSO;
+email/password login remains available.
+
+Internal dashboard credentials only allow GET requests to
+`/api/v1/analytics/dashboard` and `/api/v1/analytics/overview` with a positive
+integer `organization_id`. Browser API requests require bearer access tokens;
+query-string tokens and refresh tokens are not access credentials.
+
+The review does not establish that every existing business record is authentic.
+Placeholder and demo records need an owner-reviewed cleanup. Further security
+work includes transaction-safe redemption/refund accounting and migrating
+browser tokens from localStorage to revocable HttpOnly sessions. These are
+separate from the local fixes and must not be treated as completed controls.
+
 ---
 
 ## Test Deployment
