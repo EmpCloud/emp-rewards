@@ -333,6 +333,17 @@ export async function getKudos(
 // ---------------------------------------------------------------------------
 // deleteKudos — only sender can delete
 // ---------------------------------------------------------------------------
+export async function editKudos(orgId: number, id: string, userId: number, message: string): Promise<void> {
+  const db = getDB();
+  const kudos = await db.findOne<Kudos>("kudos", { id, organization_id: orgId });
+  if (!kudos) throw new NotFoundError("Kudos", id);
+  if (kudos.sender_id === 0 || kudos.sender_id !== userId) {
+    throw new ForbiddenError("Only the sender can edit their kudos");
+  }
+  await db.updateMany("kudos", { id, organization_id: orgId, sender_id: userId }, { message });
+  logger.info(`Kudos message edited: id=${id} by user=${userId}`);
+}
+
 export async function deleteKudos(orgId: number, id: string, userId: number): Promise<void> {
   const db = getDB();
   const kudos = await db.findById<Kudos>("kudos", id);

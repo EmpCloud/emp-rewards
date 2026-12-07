@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Heart, ThumbsUp, Award, MessageSquare, Loader2 } from "lucide-react";
-import { apiGet, apiPost, apiDelete } from "@/api/client";
+import { Heart, ThumbsUp, Award, MessageSquare, Loader2, Edit, Trash2 } from "lucide-react";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { apiGet, apiPost, apiDelete, apiPut } from "@/api/client";
 import { getUser } from "@/lib/auth-store";
 import { cn, formatDate, getInitials } from "@/lib/utils";
 import { tr } from "@/lib/i18n";
@@ -57,6 +58,45 @@ export function MyKudosPage() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [reactionsMap, setReactionsMap] = useState<Record<string, Reaction[]>>({});
+  const [editingKudos, setEditingKudos] = useState<KudosItem | null>(null);
+  const [editMessage, setEditMessage] = useState("");
+  const [editLoading, setEditLoading] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [deletingKudos, setDeletingKudos] = useState<KudosItem | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const deleteKudos = async () => {
+    if (!deletingKudos || deleteLoading) return;
+    setDeleteLoading(true);
+    setDeleteError(null);
+    try {
+      await apiDelete(`/kudos/${deletingKudos.id}`);
+      setDeletingKudos(null);
+      await fetchKudos(tab, page);
+    } catch (err: any) {
+      setDeleteError(err.response?.data?.error?.message || tr("Failed to delete kudos"));
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
+
+  const saveEdit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingKudos || editLoading || !editMessage.trim()) return;
+    setEditLoading(true);
+    setEditError(null);
+    try {
+      const message = editMessage.trim();
+      await apiPut(`/kudos/${editingKudos.id}`, { message });
+      setKudosList((items) => items.map((item) => item.id === editingKudos.id ? { ...item, message } : item));
+      setEditingKudos(null);
+    } catch (err: any) {
+      setEditError(err.response?.data?.error?.message || tr("Failed to edit kudos"));
+    } finally {
+      setEditLoading(false);
+    }
+  };
 
   const fetchKudos = useCallback(async (t: Tab, p: number) => {
     setLoading(true);
@@ -146,6 +186,31 @@ export function MyKudosPage() {
 
   return (
     <div className="space-y-6">
+      <ConfirmDialog
+        open={!!deletingKudos}
+        title={tr("Delete kudos?")}
+        message={`${tr("This permanently deletes your kudos and reverses its awarded points and sender bonus. This cannot be undone.")}${deleteError ? ` ${deleteError}` : ""}`}
+        confirmLabel={tr("Delete")}
+        cancelLabel={tr("Cancel")}
+        tone="danger"
+        loading={deleteLoading}
+        onConfirm={deleteKudos}
+        onCancel={() => { if (!deleteLoading) setDeletingKudos(null); }}
+      />
+      {editingKudos && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <form onSubmit={saveEdit} role="dialog" aria-modal="true" aria-labelledby="edit-kudos-title" className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
+            <h2 id="edit-kudos-title" className="text-lg font-semibold">{tr("Edit kudos")}</h2>
+            <label htmlFor="edit-kudos-message" className="mt-4 block text-sm font-medium">{tr("Message")}</label>
+            <textarea id="edit-kudos-message" autoFocus required maxLength={1000} rows={5} value={editMessage} disabled={editLoading} onChange={(e) => setEditMessage(e.target.value)} className="mt-2 w-full rounded-lg border border-gray-300 p-3" />
+            {editError && <p role="alert" className="mt-2 text-sm text-red-600">{editError}</p>}
+            <div className="mt-4 flex justify-end gap-3">
+              <button type="button" disabled={editLoading} onClick={() => setEditingKudos(null)} className="rounded-lg border px-4 py-2">{tr("Cancel")}</button>
+              <button type="submit" disabled={editLoading || !editMessage.trim()} className="rounded-lg bg-amber-600 px-4 py-2 text-white disabled:opacity-50">{editLoading ? tr("Saving...") : tr("Save changes")}</button>
+            </div>
+          </form>
+        </div>
+      )}
       <div>
         <h1 className="text-2xl font-bold text-gray-900">{tr("My Kudos")}</h1>
         <p className="mt-1 text-sm text-gray-500">{tr("View kudos you have sent and received.")}</p>
@@ -240,6 +305,22 @@ export function MyKudosPage() {
                 </div>
 
                 <p className="mt-3 text-sm text-gray-700 leading-relaxed">{kudos.message}</p>
+                {kudos.sender_id > 0 && kudos.sender_id === user?.empcloudUserId && (
+                  <button
+                    onClick={() => { setEditingKudos(kudos); setEditMessage(kudos.message); setEditError(null); }}
+                    className="mt-3 inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-gray-600 hover:bg-gray-100"
+                  >
+                    <Edit className="h-4 w-4" />{tr("Edit")}
+                  </button>
+                )}
+                {kudos.sender_id > 0 && kudos.sender_id === user?.empcloudUserId && (
+                  <button
+                    onClick={() => { setDeletingKudos(kudos); setDeleteError(null); }}
+                    className="mt-3 inline-flex items-center gap-1 rounded px-2 py-1 text-sm text-red-600 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-4 w-4" />{tr("Delete")}
+                  </button>
+                )}
 
                 {/* Reactions */}
                 <div className="mt-4 flex items-center gap-2 border-t border-gray-100 pt-3">

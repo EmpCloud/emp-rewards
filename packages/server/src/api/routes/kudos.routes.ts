@@ -5,13 +5,28 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { authenticate } from "../middleware/auth.middleware";
 import { sendSuccess, sendPaginated } from "../../utils/response";
-import { sendKudosSchema, addReactionSchema, addCommentSchema, paginationSchema } from "@emp-rewards/shared";
+import { sendKudosSchema, addReactionSchema, addCommentSchema, paginationSchema, idParamSchema } from "@emp-rewards/shared";
 import * as kudosService from "../../services/kudos/kudos.service";
 
 const router = Router();
 
 // All routes require authentication
 router.use(authenticate);
+
+const editKudosSchema = sendKudosSchema.pick({ message: true }).extend({
+  message: sendKudosSchema.shape.message.trim().min(1),
+}).strict();
+
+router.put("/:id", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = idParamSchema.parse(req.params);
+    const { message } = editKudosSchema.parse(req.body);
+    await kudosService.editKudos(req.user!.empcloudOrgId, id, req.user!.empcloudUserId, message);
+    return sendSuccess(res, { updated: true });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // POST / — Send kudos

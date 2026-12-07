@@ -106,6 +106,14 @@ export async function getProgram(
   return program;
 }
 
+export async function deleteProgram(orgId: number, id: string): Promise<void> {
+  const db = getDB();
+  // Foreign keys cascade to linked nominations in the same database statement.
+  const deleted = await db.deleteMany(PROGRAMS_TABLE, { id, organization_id: orgId });
+  if (!deleted) throw new NotFoundError("Nomination Program", id);
+  logger.info(`Nomination program permanently deleted: ${id} for org ${orgId}`);
+}
+
 export async function updateProgram(
   orgId: number,
   id: string,
