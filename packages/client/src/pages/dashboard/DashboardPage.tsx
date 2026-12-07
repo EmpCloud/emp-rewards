@@ -99,16 +99,24 @@ export function DashboardPage() {
   const [kudosSentCount, setKudosSentCount] = useState(0);
   const [kudosReceivedCount, setKudosReceivedCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     (async () => {
       setLoading(true);
+      setLoadError(false);
       try {
-        const [balanceRes, kudosRes, badgesRes] = await Promise.all([
+        const [balanceRes, kudosRes, badgesRes, sentRes, receivedRes] = await Promise.all([
           apiGet<any>("/points/balance"),
           apiGet<any>("/kudos", { page: 1, perPage: 5 }),
           apiGet<any>("/badges/my"),
+          apiGet<any>("/kudos/sent", { page: 1, perPage: 1 }),
+          apiGet<any>("/kudos/received", { page: 1, perPage: 1 }),
         ]);
+        if ([balanceRes, kudosRes, badgesRes, sentRes, receivedRes].some((res) => !res.success || !res.data)) {
+          throw new Error("Incomplete dashboard response");
+        }
 
         if (balanceRes.success && balanceRes.data) {
           setBalance(balanceRes.data);
@@ -117,21 +125,20 @@ export function DashboardPage() {
         if (kudosRes.success && kudosRes.data) {
           const allKudos: KudosItem[] = kudosRes.data.data || [];
           setRecentKudos(allKudos.slice(0, 5));
-          const userId = user?.empcloudUserId;
-          setKudosSentCount(allKudos.filter((k) => k.sender_id === userId).length);
-          setKudosReceivedCount(allKudos.filter((k) => k.receiver_id === userId).length);
+          setKudosSentCount(sentRes.data.total);
+          setKudosReceivedCount(receivedRes.data.total);
         }
 
         if (badgesRes.success && badgesRes.data) {
           setMyBadgeCount(Array.isArray(badgesRes.data) ? badgesRes.data.length : 0);
         }
       } catch {
-        // handled by interceptor
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
     })();
-  }, [user?.empcloudUserId]);
+  }, [user?.empcloudUserId, reload]);
 
   // Each card deep-links to the page that explains its number.
   const statCards = [
@@ -169,6 +176,16 @@ export function DashboardPage() {
     );
   }
 
+  if (loadError) {
+    return (
+      <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-5 text-red-800">
+        <p>{tr("Unable to load your recognition overview. Your totals are currently unavailable.")}</p>
+        <button type="button" onClick={() => setReload((value) => value + 1)} className="mt-3 rounded-lg border border-red-300 px-4 py-2 font-semibold focus-visible:outline focus-visible:outline-2">
+          {tr("Retry dashboard")}
+        </button>
+      </div>
+    );
+  }
   const displayName = `${user?.firstName || ""} ${user?.lastName || ""}`.trim() || "there";
   const roleLabel = ROLE_LABELS[user?.role || "employee"] || "Employee";
   const tier = tierFor(Number(balance?.total_earned ?? 0));

@@ -26,7 +26,6 @@ vi.mock("../../utils/logger", () => ({
 import {
   createReward,
   listRewards,
-  getReward,
   redeemReward,
   deleteReward,
 } from "./reward.service";
@@ -152,6 +151,12 @@ describe("reward.service", () => {
   // redeemReward — balance check
   // -------------------------------------------------------------------------
   describe("redeemReward", () => {
+    it.each([-100, 0, NaN, Infinity])("rejects invalid stored points cost %s without changing balances", async (points_cost) => {
+      mockDB.findOne.mockResolvedValueOnce(makeReward({ points_cost }));
+      await expect(redeemReward(ORG_ID, USER_ID, "reward-1")).rejects.toThrow("invalid points cost");
+      expect(mockDB.update).not.toHaveBeenCalled();
+      expect(mockDB.create).not.toHaveBeenCalled();
+    });
     it("should redeem reward and deduct points", async () => {
       const reward = makeReward({ points_cost: 500, quantity_available: 10 });
       const balance = makeBalance({ current_balance: 800 });

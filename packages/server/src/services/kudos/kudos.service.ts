@@ -5,7 +5,7 @@
 
 import { v4 as uuidv4 } from "uuid";
 import { getDB } from "../../db/adapters";
-import { getEmpCloudDB } from "../../db/empcloud";
+import { getEmpCloudDB, findUserById } from "../../db/empcloud";
 import { KudosVisibility, PointTransactionType } from "@emp-rewards/shared";
 import type { Kudos, KudosReaction, KudosComment, RecognitionSettings } from "@emp-rewards/shared";
 import type { QueryResult } from "../../db/adapters/interface";
@@ -48,15 +48,24 @@ export async function sendKudos(
   const settings = await getSettings(orgId);
   const pointsPerKudos = settings?.points_per_kudos ?? 10;
 
-  // Determine actual points to award
+  const recipient = await findUserById(data.receiver_id);
+  if (!recipient || recipient.status !== 1 || Number(recipient.organization_id) !== orgId) {
+    throw new AppError(400, "INVALID_RECIPIENT", "Select an active recipient in your organization");
+  }
+
+  // The caller cannot mint points beyond the organization's configured award.
+  if (data.points !== undefined && (!Number.isSafeInteger(data.points) || data.points < 0 || data.points > pointsPerKudos)) {
+    throw new AppError(400, "INVALID_POINTS", "Points exceed the configured kudos allowance");
+  }
   let pointsToAward = data.points ?? pointsPerKudos;
 
   // Apply category multiplier if category provided
   if (data.category_id) {
     const category = await db.findById<any>("recognition_categories", data.category_id);
-    if (category && category.organization_id === orgId) {
-      pointsToAward = Math.round(pointsToAward * Number(category.points_multiplier || 1));
+    if (!category || Number(category.organization_id) !== orgId || category.is_active === false || category.is_active === 0) {
+      throw new AppError(400, "INVALID_CATEGORY", "Select an active category in your organization");
     }
+    pointsToAward = Math.round(pointsToAward * Number(category.points_multiplier ?? 1));
   }
 
   // Self-kudos check
@@ -106,7 +115,7 @@ export async function sendKudos(
   }
 
   // Credit small bonus to sender (10% of points awarded)
-  const senderBonus = Math.max(1, Math.floor(pointsToAward * 0.1));
+  const senderBonus = pointsToAward > 0 ? Math.max(1, Math.floor(pointsToAward * 0.1)) : 0;
   if (senderBonus > 0 && senderId !== data.receiver_id) {
     await pointsService.earnPoints(
       orgId,

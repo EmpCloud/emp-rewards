@@ -2,10 +2,9 @@
 // REWARD CATALOG SERVICE
 // ============================================================================
 
-import { v4 as uuidv4 } from "uuid";
 import { getDB } from "../../db/adapters";
 import { logger } from "../../utils/logger";
-import { AppError, NotFoundError, ValidationError } from "../../utils/errors";
+import { NotFoundError, ValidationError } from "../../utils/errors";
 import type {
   RewardCatalogItem,
   PointBalance,
@@ -35,6 +34,7 @@ interface CreateRewardData {
 }
 
 interface ListRewardsParams {
+  search?: string;
   page?: number;
   perPage?: number;
   category?: string;
@@ -71,6 +71,8 @@ export async function listRewards(
   if (params.is_active !== undefined) filters.is_active = params.is_active;
 
   const result = await db.findMany<RewardCatalogItem>(TABLE, {
+    search: params.search,
+    searchFields: ["name", "description"],
     page: params.page || 1,
     limit: params.perPage || 20,
     filters,
@@ -154,6 +156,10 @@ export async function redeemReward(
     is_active: true,
   });
   if (!reward) throw new NotFoundError("Reward", rewardId);
+
+  if (!Number.isSafeInteger(Number(reward.points_cost)) || Number(reward.points_cost) <= 0) {
+    throw new ValidationError("This reward has an invalid points cost and cannot be redeemed");
+  }
 
   // 2. Check stock
   if (reward.quantity_available !== null && reward.quantity_available <= 0) {
