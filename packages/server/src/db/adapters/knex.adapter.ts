@@ -252,6 +252,7 @@ export class KnexAdapter implements IDBAdapter {
     const db = this.getDb();
     return db.transaction(async (trx) => {
       const ctx: TransactionContext = {
+        raw: async <T>(query: string, params?: any[]) => await trx.raw(query, params || []) as T,
         commit: async () => { await trx.commit(); },
         rollback: async () => { await trx.rollback(); },
       };

@@ -20,6 +20,7 @@ export interface QueryResult<T> {
 }
 
 export interface TransactionContext {
+  raw<T>(query: string, params?: any[]): Promise<T>;
   commit(): Promise<void>;
   rollback(): Promise<void>;
 }

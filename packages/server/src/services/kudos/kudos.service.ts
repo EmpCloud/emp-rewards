@@ -346,44 +346,52 @@ export async function editKudos(orgId: number, id: string, userId: number, messa
 
 export async function deleteKudos(orgId: number, id: string, userId: number): Promise<void> {
   const db = getDB();
-  const kudos = await db.findById<Kudos>("kudos", id);
-
-  if (!kudos || kudos.organization_id !== orgId) {
-    throw new NotFoundError("Kudos", id);
-  }
-
-  if (kudos.sender_id !== userId) {
-    throw new ForbiddenError("Only the sender can delete their kudos");
-  }
-
-  // Reverse points awarded to the receiver
-  if (kudos.points > 0) {
-    await pointsService.spendPoints(
-      orgId,
-      kudos.receiver_id,
-      kudos.points,
-      PointTransactionType.ADMIN_ADJUSTMENT,
-      "kudos",
-      id,
-      "Points reversed: kudos deleted by sender",
+  await db.transaction(async (trx) => {
+    // Lock the kudos first so concurrent delete requests cannot reverse it twice.
+    const [rows] = await trx.raw<[Kudos[], unknown]>(
+      "SELECT * FROM kudos WHERE id = ? AND organization_id = ? FOR UPDATE", [id, orgId],
     );
-  }
+    const kudos = rows[0];
+    if (!kudos) throw new NotFoundError("Kudos", id);
+    if (Number(kudos.sender_id) === 0 || Number(kudos.sender_id) !== userId) {
+      throw new ForbiddenError("Only the sender can delete their kudos");
+    }
 
-  // Reverse sender bonus (10% of points, minimum 1)
-  const senderBonus = Math.max(1, Math.floor(kudos.points * 0.1));
-  if (senderBonus > 0 && kudos.sender_id !== kudos.receiver_id && kudos.points > 0) {
-    await pointsService.spendPoints(
-      orgId,
-      kudos.sender_id,
-      senderBonus,
-      PointTransactionType.ADMIN_ADJUSTMENT,
-      "kudos",
-      id,
-      "Sender bonus reversed: kudos deleted",
+    // Use actual ledger credits rather than reconstructing bonuses from kudos.points.
+    // Net against earlier reversals, including partial deductions by the old code.
+    const [credits] = await trx.raw<[Array<{ user_id: number; outstanding: string | number }>, unknown]>(
+      `SELECT user_id, SUM(amount) AS outstanding FROM point_transactions
+       WHERE organization_id = ? AND reference_type = 'kudos' AND reference_id = ?
+         AND user_id IN (?, ?) AND type IN (?, ?, ?)
+       GROUP BY user_id HAVING SUM(amount) > 0 ORDER BY user_id`,
+      [orgId, id, kudos.sender_id, kudos.receiver_id,
+        PointTransactionType.KUDOS_RECEIVED, PointTransactionType.KUDOS_SENT, PointTransactionType.ADMIN_ADJUSTMENT],
     );
-  }
-
-  await db.delete("kudos", id);
+    for (const credit of credits) {
+      const amount = Number(credit.outstanding);
+      const [balances] = await trx.raw<[Array<{ id: string; current_balance: string | number }>, unknown]>(
+        "SELECT id, current_balance FROM point_balances WHERE organization_id = ? AND user_id = ? FOR UPDATE",
+        [orgId, credit.user_id],
+      );
+      const balance = balances[0];
+      if (!balance) throw new AppError(409, "POINT_BALANCE_MISSING", "Point balance is missing; deletion was cancelled without changing points");
+      const balanceAfter = Number(balance.current_balance) - amount;
+      // A reversal is not a redemption. Already-spent credits may produce a debt.
+      await trx.raw(
+        `UPDATE point_balances SET current_balance = current_balance - ?,
+         total_earned = GREATEST(0, total_earned - ?), updated_at = NOW()
+         WHERE id = ? AND organization_id = ?`, [amount, amount, balance.id, orgId],
+      );
+      await trx.raw(
+        `INSERT INTO point_transactions
+         (id, organization_id, user_id, type, amount, balance_after, reference_type, reference_id, description)
+         VALUES (?, ?, ?, ?, ?, ?, 'kudos', ?, ?)`,
+        [uuidv4(), orgId, credit.user_id, PointTransactionType.ADMIN_ADJUSTMENT,
+          -amount, balanceAfter, id, "Credit reversed: kudos deleted by sender"],
+      );
+    }
+    await trx.raw("DELETE FROM kudos WHERE id = ? AND organization_id = ?", [id, orgId]);
+  });
   logger.info(`Kudos deleted with points reversed: id=${id} by user=${userId}`);
 }
 
