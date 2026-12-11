@@ -28,11 +28,12 @@ The fixes are split into issue-focused commits on `fix/rewards-qa-findings` for 
 - `npm run test --workspace=@emp-rewards/server -- src/services tests/qa-routes.test.ts` — 80 tests passed.
 - `node_modules/.bin/playwright.cmd test e2e/reward-catalog-ui.spec.ts e2e/qa-regressions.spec.ts` — 12 tests passed against the local client with mocked APIs.
 - `git diff --check` — passed.
+- GitHub CI also passed its full 119-test backend suite, including three real MySQL tests for last-item redemption concurrency, duplicate cancellation, and rollback after a ledger insert failure.
 
 Backend regressions cover identity-independent Rewards queries, active employee ranking, manager relationships, department event deduplication, expired joins, validation responses, private personal workflows, transactional lock use, and propagation of ledger failures to the transaction boundary. Browser tests cover personal totals, private kudos, catalog search, errors without demo data, partial analytics failures, and catalog contrast/image behavior across themes and viewport sizes.
 
 ## Deployment verification
 
-The configured database host `mysql` is not reachable from this environment. Real MySQL concurrency/rollback behavior and the corrected endpoints still require integration verification after deployment to a test environment. Unit tests use mocked database adapters; browser tests use local API fixtures. No live configuration, records, balances, or reward submissions were changed, and this branch was not deployed.
+The configured local database host `mysql` is not reachable from this environment. Real MySQL concurrency and rollback behavior were verified using CI's disposable MySQL 8 service. Unit tests use mocked database adapters; browser tests use local API fixtures. Corrected endpoints still need verification against the deployment's identity schema and configuration after deployment to a test environment. No live configuration, records, balances, or reward submissions were changed, and this branch was not deployed.
 
 Ended is a derived read state: it does not automatically finalize challenges or grant rewards. Administrators retain the existing completion operation. This avoids silently finalizing historical challenges during a read request.
