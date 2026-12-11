@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Gift, Search, ShoppingCart, Coins, Loader2, Plus, AlertCircle } from "lucide-react";
 import { apiGet, apiPost } from "@/api/client";
 import { useAuthStore } from "@/lib/auth-store";
@@ -41,6 +41,7 @@ export function RewardCatalogPage() {
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const requestSequence = useRef(0);
 
   // Add reward form state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -55,20 +56,22 @@ export function RewardCatalogPage() {
   });
 
   const fetchRewards = async () => {
+    const request = ++requestSequence.current;
     try {
       setLoading(true);
       const params: Record<string, any> = { page, perPage: 12 };
       if (categoryFilter !== "all") params.category = categoryFilter;
+      if (search.trim()) params.q = search.trim();
 
       const res = await apiGet<PaginatedResponse<RewardCatalogItem>>("/rewards", params);
-      if (res.data) {
+      if (res.data && request === requestSequence.current) {
         setRewards(res.data.data);
         setTotalPages(res.data.totalPages);
       }
     } catch {
-      setError(tr("Failed to load rewards"));
+      if (request === requestSequence.current) setError(tr("Failed to load rewards"));
     } finally {
-      setLoading(false);
+      if (request === requestSequence.current) setLoading(false);
     }
   };
 
@@ -86,7 +89,7 @@ export function RewardCatalogPage() {
   useEffect(() => {
     fetchRewards();
     fetchBalance();
-  }, [page, categoryFilter]);
+  }, [page, categoryFilter, search]);
 
   const handleAddReward = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -135,11 +138,6 @@ export function RewardCatalogPage() {
       setRedeemingId(null);
     }
   };
-
-  const filteredRewards = rewards.filter((r) =>
-    r.name.toLowerCase().includes(search.toLowerCase()) ||
-    (r.description && r.description.toLowerCase().includes(search.toLowerCase()))
-  );
 
   const getCategoryLabel = (cat: string) =>
     REWARD_CATEGORIES.find((c) => c.value === cat)?.label || cat;
@@ -281,7 +279,7 @@ export function RewardCatalogPage() {
             type="text"
             placeholder={tr("Search rewards...")}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             className="w-full rounded-lg border border-gray-300 py-2 pl-10 pr-4 text-sm focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
           />
         </div>
@@ -304,7 +302,7 @@ export function RewardCatalogPage() {
         <div className="flex h-64 items-center justify-center">
           <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
         </div>
-      ) : filteredRewards.length === 0 ? (
+      ) : rewards.length === 0 ? (
         <div className="rounded-lg border border-gray-200 bg-white p-12 text-center">
           <Gift className="mx-auto h-12 w-12 text-gray-300" />
           <p className="mt-3 text-sm text-gray-500">
@@ -315,7 +313,7 @@ export function RewardCatalogPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filteredRewards.map((reward) => {
+          {rewards.map((reward) => {
             const canAfford = balance >= reward.points_cost;
             const outOfStock = reward.quantity_available !== null && reward.quantity_available <= 0;
             const isRedeeming = redeemingId === reward.id;

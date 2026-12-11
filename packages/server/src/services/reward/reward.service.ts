@@ -35,6 +35,7 @@ interface CreateRewardData {
 }
 
 interface ListRewardsParams {
+  search?: string;
   page?: number;
   perPage?: number;
   category?: string;
@@ -71,6 +72,7 @@ export async function listRewards(
   if (params.is_active !== undefined) filters.is_active = params.is_active;
 
   const result = await db.findMany<RewardCatalogItem>(TABLE, {
+    search: params.search ? { term: params.search, fields: ["name", "description"] } : undefined,
     page: params.page || 1,
     limit: params.perPage || 20,
     filters,
