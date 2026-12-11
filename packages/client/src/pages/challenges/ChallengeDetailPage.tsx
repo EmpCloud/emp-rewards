@@ -229,7 +229,7 @@ export function ChallengeDetailPage() {
           >
             {refreshing ? tr("Refreshing...") : tr("Refresh Progress")}
           </button>
-          {isAdmin && challenge.status === "active" && (
+          {isAdmin && (challenge.status === "active" || challenge.status === "ended") && (
             <button
               onClick={handleComplete}
               className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700"
