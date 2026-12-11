@@ -13,6 +13,7 @@ const mockDB = {
   delete: vi.fn(),
   count: vi.fn(),
   raw: vi.fn(),
+  transaction: vi.fn(),
 };
 
 vi.mock("../../db/adapters", () => ({
@@ -86,7 +87,8 @@ function makeRedemption(overrides: Record<string, any> = {}) {
 
 describe("reward.service", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    mockDB.transaction.mockImplementation((fn) => fn({ raw: mockDB.raw }));
   });
 
   // -------------------------------------------------------------------------
@@ -152,79 +154,53 @@ describe("reward.service", () => {
   // redeemReward — balance check
   // -------------------------------------------------------------------------
   describe("redeemReward", () => {
-    it("should redeem reward and deduct points", async () => {
-      const reward = makeReward({ points_cost: 500, quantity_available: 10 });
-      const balance = makeBalance({ current_balance: 800 });
-      const redemption = makeRedemption();
-
-      // findOne calls in order: reward, balance
-      mockDB.findOne
-        .mockResolvedValueOnce(reward)   // reward lookup
-        .mockResolvedValueOnce(balance); // balance lookup
-
-      mockDB.update.mockResolvedValue(balance); // balance update
-      mockDB.create
-        .mockResolvedValueOnce({})           // point_transactions
-        .mockResolvedValueOnce(redemption);  // reward_redemptions
-
-      mockDB.raw.mockResolvedValue(undefined); // update transaction reference
-
+    function prepare(reward: any = makeReward(), balance: any = makeBalance()) {
+      mockDB.raw.mockImplementation(async (sql: string) => {
+        if (sql.includes("SELECT * FROM reward_catalog")) return [[reward].filter(Boolean)];
+        if (sql.includes("SELECT * FROM point_balances")) return [[balance].filter(Boolean)];
+        if (sql.includes("SELECT * FROM reward_redemptions")) return [[makeRedemption()]];
+        return [[], []];
+      });
+    }
+    it("locks stock and balance and links the ledger to the exact redemption", async () => {
+      prepare();
       const result = await redeemReward(ORG_ID, USER_ID, "reward-1");
-
       expect(result.status).toBe("pending");
-      // Balance should be updated: 800 - 500 = 300
-      expect(mockDB.update).toHaveBeenCalledWith(
-        "point_balances",
-        "bal-1",
-        expect.objectContaining({ current_balance: 300 }),
-      );
+      expect(mockDB.transaction).toHaveBeenCalledOnce();
+      expect(mockDB.raw.mock.calls[0][0]).toContain("FOR UPDATE");
+      expect(mockDB.raw.mock.calls[1][0]).toContain("FOR UPDATE");
+      expect(mockDB.raw).toHaveBeenCalledWith(expect.stringContaining("current_balance = current_balance - ?"), [500, 500, "bal-1", ORG_ID]);
+      const redemptionInsert = mockDB.raw.mock.calls.find(([sql]) => sql.includes("INSERT INTO reward_redemptions"))!;
+      const ledgerInsert = mockDB.raw.mock.calls.find(([sql]) => sql.includes("INSERT INTO point_transactions"))!;
+      expect(ledgerInsert[1][5]).toBe(redemptionInsert[1][0]);
+      expect(mockDB.create).not.toHaveBeenCalled();
+      expect(mockDB.update).not.toHaveBeenCalled();
     });
-
-    it("should throw if insufficient balance", async () => {
-      const reward = makeReward({ points_cost: 500 });
-      const balance = makeBalance({ current_balance: 100 });
-
-      mockDB.findOne
-        .mockResolvedValueOnce(reward)
-        .mockResolvedValueOnce(balance);
-
+    it("rejects insufficient points before writing", async () => {
+      prepare(makeReward(), makeBalance({ current_balance: 100 }));
       await expect(redeemReward(ORG_ID, USER_ID, "reward-1")).rejects.toThrow("Insufficient points");
+      expect(mockDB.raw.mock.calls.some(([sql]) => /INSERT|UPDATE point_balances/.test(sql))).toBe(false);
     });
-
-    it("should throw if reward is out of stock", async () => {
-      const reward = makeReward({ quantity_available: 0 });
-      mockDB.findOne.mockResolvedValueOnce(reward);
-
+    it("rejects missing and out-of-stock rewards", async () => {
+      prepare(null);
+      await expect(redeemReward(ORG_ID, USER_ID, "reward-1")).rejects.toThrow("not found");
+      prepare(makeReward({ quantity_available: 0 }));
       await expect(redeemReward(ORG_ID, USER_ID, "reward-1")).rejects.toThrow("out of stock");
     });
-
-    it("should throw if reward not found or inactive", async () => {
-      mockDB.findOne.mockResolvedValueOnce(null);
-
-      await expect(redeemReward(ORG_ID, USER_ID, "nope")).rejects.toThrow("not found");
-    });
-
-    it("should decrement stock after redemption", async () => {
-      const reward = makeReward({ points_cost: 100, quantity_available: 5 });
-      const balance = makeBalance({ current_balance: 200 });
-
-      mockDB.findOne
-        .mockResolvedValueOnce(reward)
-        .mockResolvedValueOnce(balance);
-      mockDB.update.mockResolvedValue(balance);
-      mockDB.create
-        .mockResolvedValueOnce({})
-        .mockResolvedValueOnce(makeRedemption());
-      mockDB.raw.mockResolvedValue(undefined);
-
+    it("does not decrement unlimited stock", async () => {
+      prepare(makeReward({ quantity_available: null }));
       await redeemReward(ORG_ID, USER_ID, "reward-1");
-
-      // Stock decremented from 5 to 4
-      expect(mockDB.update).toHaveBeenCalledWith(
-        "reward_catalog",
-        "reward-1",
-        expect.objectContaining({ quantity_available: 4 }),
-      );
+      expect(mockDB.raw.mock.calls.some(([sql]) => sql.includes("UPDATE reward_catalog"))).toBe(false);
+    });
+    it("propagates a ledger failure to the transaction so all earlier writes roll back", async () => {
+      prepare();
+      const normal = mockDB.raw.getMockImplementation()!;
+      mockDB.raw.mockImplementation(async (...args) => {
+        if (args[0].includes("INSERT INTO point_transactions")) throw new Error("ledger unavailable");
+        return normal(...args);
+      });
+      await expect(redeemReward(ORG_ID, USER_ID, "reward-1")).rejects.toThrow("ledger unavailable");
+      expect(mockDB.raw.mock.calls.some(([sql]) => sql.includes("SELECT * FROM reward_redemptions"))).toBe(false);
     });
   });
 

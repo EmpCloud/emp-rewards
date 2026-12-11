@@ -147,90 +147,35 @@ export async function redeemReward(
   userId: number,
   rewardId: string,
 ): Promise<RewardRedemption> {
-  const db = getDB();
-
-  // 1. Get reward and validate
-  const reward = await db.findOne<RewardCatalogItem>(TABLE, {
-    id: rewardId,
-    organization_id: orgId,
-    is_active: true,
+  return getDB().transaction(async (trx) => {
+    // Serialize stock before locking the buyer's balance. Refunds use this
+    // same reward -> balance order, so competing redemptions cannot oversell.
+    const [rewards] = await trx.raw<[RewardCatalogItem[], unknown]>(
+      "SELECT * FROM reward_catalog WHERE id = ? AND organization_id = ? AND is_active = 1 FOR UPDATE", [rewardId, orgId]);
+    const reward = rewards[0];
+    if (!reward) throw new NotFoundError("Reward", rewardId);
+    if (reward.quantity_available !== null && Number(reward.quantity_available) <= 0) {
+      throw new ValidationError("This reward is out of stock");
+    }
+    const [balances] = await trx.raw<[PointBalance[], unknown]>(
+      "SELECT * FROM point_balances WHERE organization_id = ? AND user_id = ? FOR UPDATE", [orgId, userId]);
+    const balance = balances[0];
+    const cost = Number(reward.points_cost);
+    if (!balance || Number(balance.current_balance) < cost) {
+      throw new ValidationError(`Insufficient points. You have ${balance?.current_balance ?? 0} but need ${cost}`);
+    }
+    const balanceAfter = Number(balance.current_balance) - cost;
+    const redemptionId = uuidv4();
+    await trx.raw("UPDATE point_balances SET current_balance = current_balance - ?, total_redeemed = total_redeemed + ?, updated_at = NOW() WHERE id = ? AND organization_id = ?",
+      [cost, cost, balance.id, orgId]);
+    if (reward.quantity_available !== null) {
+      await trx.raw("UPDATE reward_catalog SET quantity_available = quantity_available - 1 WHERE id = ? AND organization_id = ?", [rewardId, orgId]);
+    }
+    await trx.raw("INSERT INTO reward_redemptions (id, organization_id, user_id, reward_id, points_spent, status) VALUES (?, ?, ?, ?, ?, 'pending')",
+      [redemptionId, orgId, userId, rewardId, cost]);
+    await trx.raw("INSERT INTO point_transactions (id, organization_id, user_id, type, amount, balance_after, reference_type, reference_id, description) VALUES (?, ?, ?, 'redemption', ?, ?, 'reward_redemption', ?, ?)",
+      [uuidv4(), orgId, userId, -cost, balanceAfter, redemptionId, `Redeemed: ${reward.name}`]);
+    const [rows] = await trx.raw<[RewardRedemption[], unknown]>("SELECT * FROM reward_redemptions WHERE id = ? AND organization_id = ?", [redemptionId, orgId]);
+    return rows[0];
   });
-  if (!reward) throw new NotFoundError("Reward", rewardId);
-
-  // 2. Check stock
-  if (reward.quantity_available !== null && reward.quantity_available <= 0) {
-    throw new ValidationError("This reward is out of stock");
-  }
-
-  // 3. Check user's point balance
-  const balance = await db.findOne<PointBalance>(BALANCES_TABLE, {
-    organization_id: orgId,
-    user_id: userId,
-  });
-  const currentBalance = balance?.current_balance ?? 0;
-
-  if (currentBalance < reward.points_cost) {
-    throw new ValidationError(
-      `Insufficient points. You have ${currentBalance} but need ${reward.points_cost}`,
-    );
-  }
-
-  // 4. Deduct points
-  const newBalance = currentBalance - reward.points_cost;
-  const newTotalRedeemed = (balance?.total_redeemed ?? 0) + reward.points_cost;
-
-  if (balance) {
-    await db.update(BALANCES_TABLE, balance.id, {
-      current_balance: newBalance,
-      total_redeemed: newTotalRedeemed,
-    });
-  } else {
-    // Edge case: balance row doesn't exist yet
-    await db.create(BALANCES_TABLE, {
-      organization_id: orgId,
-      user_id: userId,
-      total_earned: 0,
-      total_redeemed: reward.points_cost,
-      current_balance: -reward.points_cost,
-    });
-  }
-
-  // 5. Create point transaction
-  await db.create(TRANSACTIONS_TABLE, {
-    organization_id: orgId,
-    user_id: userId,
-    type: "redemption",
-    amount: -reward.points_cost,
-    balance_after: newBalance,
-    reference_type: "reward_redemption",
-    description: `Redeemed: ${reward.name}`,
-  });
-
-  // 6. Decrement stock if applicable
-  if (reward.quantity_available !== null) {
-    await db.update(TABLE, rewardId, {
-      quantity_available: reward.quantity_available - 1,
-    } as any);
-  }
-
-  // 7. Create pending redemption
-  const redemption = await db.create<RewardRedemption>(REDEMPTIONS_TABLE, {
-    organization_id: orgId,
-    user_id: userId,
-    reward_id: rewardId,
-    points_spent: reward.points_cost,
-    status: "pending" as RedemptionStatus,
-  });
-
-  // Update the transaction reference_id with the redemption id
-  await db.raw(
-    `UPDATE ${TRANSACTIONS_TABLE} SET reference_id = ? WHERE organization_id = ? AND user_id = ? AND reference_type = 'reward_redemption' AND reference_id IS NULL ORDER BY created_at DESC LIMIT 1`,
-    [redemption.id, orgId, userId],
-  );
-
-  logger.info(
-    `Reward redeemed: user ${userId} redeemed reward ${rewardId} for ${reward.points_cost} points`,
-  );
-
-  return redemption;
 }

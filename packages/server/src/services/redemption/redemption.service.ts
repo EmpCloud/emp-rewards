@@ -1,3 +1,4 @@
+import { v4 as uuidv4 } from "uuid";
 // ============================================================================
 // REDEMPTION SERVICE
 // ============================================================================
@@ -48,50 +49,38 @@ async function getRedemptionOrThrow(
   return redemption;
 }
 
-async function refundPoints(orgId: number, redemption: RewardRedemption): Promise<void> {
-  const db = getDB();
-
-  const balance = await db.findOne<PointBalance>(BALANCES_TABLE, {
-    organization_id: orgId,
-    user_id: redemption.user_id,
+async function transition(orgId: number, id: string, action: "approve" | "reject" | "fulfill" | "cancel", actor?: number, note?: string): Promise<RewardRedemption> {
+  return getDB().transaction(async (trx) => {
+    const [rows] = await trx.raw<[RewardRedemption[], unknown]>(
+      "SELECT * FROM reward_redemptions WHERE id = ? AND organization_id = ? FOR UPDATE", [id, orgId]);
+    const redemption = rows[0];
+    if (!redemption) throw new NotFoundError("Redemption", id);
+    if (action === "cancel" && Number(redemption.user_id) !== actor) throw new ValidationError("You can only cancel your own redemptions");
+    const expected = action === "fulfill" ? "approved" : "pending";
+    if (redemption.status !== expected) throw new ValidationError(`Cannot ${action} a redemption with status '${redemption.status}'`);
+    if (action === "reject" || action === "cancel") {
+      const [rewards] = await trx.raw<[RewardCatalogItem[], unknown]>(
+        "SELECT * FROM reward_catalog WHERE id = ? AND organization_id = ? FOR UPDATE", [redemption.reward_id, orgId]);
+      const [balances] = await trx.raw<[PointBalance[], unknown]>(
+        "SELECT * FROM point_balances WHERE organization_id = ? AND user_id = ? FOR UPDATE", [orgId, redemption.user_id]);
+      const balance = balances[0];
+      if (!balance) throw new AppError(409, "POINT_BALANCE_MISSING", "Point balance is missing; refund was cancelled without changes");
+      const amount = Number(redemption.points_spent);
+      await trx.raw("UPDATE point_balances SET current_balance = current_balance + ?, total_redeemed = GREATEST(0, total_redeemed - ?), updated_at = NOW() WHERE id = ? AND organization_id = ?",
+        [amount, amount, balance.id, orgId]);
+      await trx.raw("INSERT INTO point_transactions (id, organization_id, user_id, type, amount, balance_after, reference_id, reference_type, description) VALUES (?, ?, ?, 'admin_adjustment', ?, ?, ?, 'redemption_refund', ?)",
+        [uuidv4(), orgId, redemption.user_id, amount, Number(balance.current_balance) + amount, id, `Refund for redemption ${id}`]);
+      if (rewards[0]?.quantity_available != null) {
+        await trx.raw("UPDATE reward_catalog SET quantity_available = quantity_available + 1 WHERE id = ? AND organization_id = ?", [redemption.reward_id, orgId]);
+      }
+    }
+    const status = { approve: "approved", reject: "rejected", fulfill: "fulfilled", cancel: "cancelled" }[action];
+    await trx.raw("UPDATE reward_redemptions SET status = ?, reviewed_by = ?, review_note = ?, fulfilled_at = ?, updated_at = NOW() WHERE id = ? AND organization_id = ?",
+      [status, action === "approve" || action === "reject" ? actor : redemption.reviewed_by ?? null,
+        note ?? redemption.review_note ?? null, action === "fulfill" ? new Date() : redemption.fulfilled_at ?? null, id, orgId]);
+    const [updated] = await trx.raw<[RewardRedemption[], unknown]>("SELECT * FROM reward_redemptions WHERE id = ? AND organization_id = ?", [id, orgId]);
+    return updated[0];
   });
-
-  const currentBalance = balance?.current_balance ?? 0;
-  const newBalance = currentBalance + redemption.points_spent;
-  const newTotalRedeemed = Math.max(
-    0,
-    (balance?.total_redeemed ?? 0) - redemption.points_spent,
-  );
-
-  if (balance) {
-    await db.update(BALANCES_TABLE, balance.id, {
-      current_balance: newBalance,
-      total_redeemed: newTotalRedeemed,
-    });
-  }
-
-  // Record refund transaction
-  await db.create(TRANSACTIONS_TABLE, {
-    organization_id: orgId,
-    user_id: redemption.user_id,
-    type: "admin_adjustment",
-    amount: redemption.points_spent,
-    balance_after: newBalance,
-    reference_id: redemption.id,
-    reference_type: "redemption_refund",
-    description: `Refund for redemption ${redemption.id}`,
-  });
-
-  // Restore stock if the reward tracks quantity
-  const reward = await db.findOne<RewardCatalogItem>(REWARDS_TABLE, {
-    id: redemption.reward_id,
-    organization_id: orgId,
-  });
-  if (reward && reward.quantity_available !== null) {
-    await db.update(REWARDS_TABLE, reward.id, {
-      quantity_available: reward.quantity_available + 1,
-    } as any);
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -133,115 +122,20 @@ export async function getRedemption(
   return getRedemptionOrThrow(orgId, id);
 }
 
-export async function approveRedemption(
-  orgId: number,
-  id: string,
-  approvedBy: number,
-): Promise<RewardRedemption> {
-  const db = getDB();
-  const redemption = await getRedemptionOrThrow(orgId, id);
-
-  if (redemption.status !== "pending") {
-    throw new ValidationError(
-      `Cannot approve a redemption with status '${redemption.status}'`,
-    );
-  }
-
-  const updated = await db.update<RewardRedemption>(TABLE, id, {
-    status: "approved" as RedemptionStatus,
-    reviewed_by: approvedBy,
-  } as any);
-
-  logger.info(`Redemption ${id} approved by user ${approvedBy}`);
-  return updated;
+export async function approveRedemption(orgId: number, id: string, approvedBy: number): Promise<RewardRedemption> {
+  return transition(orgId, id, "approve", approvedBy);
 }
 
-export async function rejectRedemption(
-  orgId: number,
-  id: string,
-  rejectedBy: number,
-  reason?: string,
-): Promise<RewardRedemption> {
-  const db = getDB();
-  const redemption = await getRedemptionOrThrow(orgId, id);
-
-  if (redemption.status !== "pending") {
-    throw new ValidationError(
-      `Cannot reject a redemption with status '${redemption.status}'`,
-    );
-  }
-
-  // Refund points
-  await refundPoints(orgId, redemption);
-
-  const updated = await db.update<RewardRedemption>(TABLE, id, {
-    status: "rejected" as RedemptionStatus,
-    reviewed_by: rejectedBy,
-    review_note: reason || null,
-  } as any);
-
-  logger.info(`Redemption ${id} rejected by user ${rejectedBy}`);
-  return updated;
+export async function rejectRedemption(orgId: number, id: string, rejectedBy: number, reason?: string): Promise<RewardRedemption> {
+  return transition(orgId, id, "reject", rejectedBy, reason);
 }
 
-export async function fulfillRedemption(
-  orgId: number,
-  id: string,
-  notes?: string,
-): Promise<RewardRedemption> {
-  const db = getDB();
-  const redemption = await getRedemptionOrThrow(orgId, id);
-
-  if (redemption.status !== "approved") {
-    throw new ValidationError(
-      `Cannot fulfill a redemption with status '${redemption.status}'. It must be approved first.`,
-    );
-  }
-
-  const updated = await db.update<RewardRedemption>(TABLE, id, {
-    status: "fulfilled" as RedemptionStatus,
-    review_note: notes ?? redemption.review_note ?? null,
-    // Issue #20 — Pass a Date object, not toISOString(). MySQL's strict
-    // mode rejects ISO 8601 with a Z suffix ("2026-04-28T05:56:37.480Z")
-    // for TIMESTAMP columns; the mysql2 driver converts a Date object
-    // into the canonical "YYYY-MM-DD HH:MM:SS.mmm" form that MySQL
-    // accepts. The route was returning a 500 with the generic "An
-    // unexpected error occurred" message because the underlying
-    // ER_TRUNCATED_WRONG_VALUE bubbled up from the driver.
-    fulfilled_at: new Date(),
-  } as any);
-
-  logger.info(`Redemption ${id} fulfilled`);
-  return updated;
+export async function fulfillRedemption(orgId: number, id: string, notes?: string): Promise<RewardRedemption> {
+  return transition(orgId, id, "fulfill", undefined, notes);
 }
 
-export async function cancelRedemption(
-  orgId: number,
-  id: string,
-  userId: number,
-): Promise<RewardRedemption> {
-  const db = getDB();
-  const redemption = await getRedemptionOrThrow(orgId, id);
-
-  // Only the requesting user can cancel, and only if pending
-  if (redemption.user_id !== userId) {
-    throw new ValidationError("You can only cancel your own redemptions");
-  }
-  if (redemption.status !== "pending") {
-    throw new ValidationError(
-      `Cannot cancel a redemption with status '${redemption.status}'`,
-    );
-  }
-
-  // Refund points
-  await refundPoints(orgId, redemption);
-
-  const updated = await db.update<RewardRedemption>(TABLE, id, {
-    status: "cancelled" as RedemptionStatus,
-  } as any);
-
-  logger.info(`Redemption ${id} cancelled by user ${userId}`);
-  return updated;
+export async function cancelRedemption(orgId: number, id: string, userId: number): Promise<RewardRedemption> {
+  return transition(orgId, id, "cancel", userId);
 }
 
 export async function getMyRedemptions(
