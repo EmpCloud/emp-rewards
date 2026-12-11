@@ -1,3 +1,4 @@
+import { ErrorNotice } from "@/components/ErrorNotice";
 import { useState, useEffect } from "react";
 import {
   BarChart3, TrendingUp, Award, Gift, Target, Coins,
@@ -200,6 +201,7 @@ const RANGE_TO_TRENDS_PARAMS: Record<Range, { interval: "day" | "week" | "month"
 };
 
 export function AnalyticsPage() {
+  const [errors, setErrors] = useState<string[]>([]);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [trends, setTrends] = useState<TrendPoint[]>([]);
   const [categories, setCategories] = useState<CategoryBreakdown[]>([]);
@@ -230,7 +232,10 @@ export function AnalyticsPage() {
     try {
       const params = RANGE_TO_TRENDS_PARAMS[r];
       const res = await apiGet<TrendPoint[]>("/analytics/trends", params);
-      if (res.success && Array.isArray(res.data)) setTrends(res.data);
+      if (res.success && Array.isArray(res.data)) {
+        setTrends(res.data);
+        setErrors((current) => current.filter((name) => name !== "Trends"));
+      }
     } catch {
       // silent — trends just stay on the previous value
     } finally {
@@ -240,6 +245,7 @@ export function AnalyticsPage() {
 
   async function fetchAll() {
     setLoading(true);
+    setErrors([]);
     try {
       const initialTrendsParams = RANGE_TO_TRENDS_PARAMS[range];
       const [ov, tr, cat, dept, recognizers, recognized] = await Promise.allSettled([
@@ -251,6 +257,10 @@ export function AnalyticsPage() {
         apiGet<TopUser[]>("/analytics/top-recognized"),
       ]);
 
+      const panels = ["Overview", "Trends", "Categories", "Department Participation", "Top Recognizers", "Top Recognized"];
+      const outcomes = [ov, tr, cat, dept, recognizers, recognized];
+      setErrors(panels.filter((_, i) => outcomes[i].status === "rejected"));
+
       if (ov.status === "fulfilled" && ov.value.data) setOverview(ov.value.data);
       if (tr.status === "fulfilled" && tr.value.data) setTrends(tr.value.data);
       if (cat.status === "fulfilled" && cat.value.data) setCategories(cat.value.data);
@@ -258,53 +268,10 @@ export function AnalyticsPage() {
       if (recognizers.status === "fulfilled" && recognizers.value.data) setTopRecognizers(recognizers.value.data);
       if (recognized.status === "fulfilled" && recognized.value.data) setTopRecognized(recognized.value.data);
     } catch {
-      // Load demo data
-      loadDemoData();
+      setErrors(["Analytics"]);
     } finally {
       setLoading(false);
     }
-  }
-
-  function loadDemoData() {
-    setOverview({ totalKudos: 1247, pointsDistributed: 38450, badgesAwarded: 89, activePrograms: 3, totalRedemptions: 56, pointsRedeemed: 12800 });
-    setTrends([
-      { period: "2026-W01", kudos_count: 42, points_total: 1260 },
-      { period: "2026-W02", kudos_count: 55, points_total: 1650 },
-      { period: "2026-W03", kudos_count: 48, points_total: 1440 },
-      { period: "2026-W04", kudos_count: 63, points_total: 1890 },
-      { period: "2026-W05", kudos_count: 71, points_total: 2130 },
-      { period: "2026-W06", kudos_count: 58, points_total: 1740 },
-      { period: "2026-W07", kudos_count: 67, points_total: 2010 },
-      { period: "2026-W08", kudos_count: 82, points_total: 2460 },
-    ]);
-    setCategories([
-      { id: "1", name: "Teamwork", icon: null, color: "#f59e0b", kudos_count: 320, points_total: 9600 },
-      { id: "2", name: "Innovation", icon: null, color: "#d97706", kudos_count: 245, points_total: 7350 },
-      { id: "3", name: "Leadership", icon: null, color: "#b45309", kudos_count: 198, points_total: 5940 },
-      { id: "4", name: "Customer Focus", icon: null, color: "#92400e", kudos_count: 156, points_total: 4680 },
-      { id: "5", name: "Quality", icon: null, color: "#78350f", kudos_count: 128, points_total: 3840 },
-    ]);
-    setDepartments([
-      { department_name: "Engineering", total_employees: 45, active_senders: 38, active_receivers: 42, total_kudos: 520, participationRate: 89 },
-      { department_name: "Product", total_employees: 12, active_senders: 10, active_receivers: 11, total_kudos: 180, participationRate: 88 },
-      { department_name: "Design", total_employees: 8, active_senders: 7, active_receivers: 8, total_kudos: 145, participationRate: 94 },
-      { department_name: "Marketing", total_employees: 15, active_senders: 10, active_receivers: 12, total_kudos: 110, participationRate: 73 },
-      { department_name: "Sales", total_employees: 20, active_senders: 12, active_receivers: 14, total_kudos: 95, participationRate: 65 },
-    ]);
-    setTopRecognizers([
-      { user_id: 1, first_name: "Ananya", last_name: "Sharma", designation: "Engineering Manager", kudos_count: 45, points_given: 1350 },
-      { user_id: 2, first_name: "Meera", last_name: "Joshi", designation: "HR Manager", kudos_count: 38, points_given: 1140 },
-      { user_id: 3, first_name: "Vikram", last_name: "Singh", designation: "DevOps Lead", kudos_count: 32, points_given: 960 },
-      { user_id: 4, first_name: "Priya", last_name: "Nair", designation: "Product Designer", kudos_count: 28, points_given: 840 },
-      { user_id: 5, first_name: "Sanjay", last_name: "Reddy", designation: "Tech Lead", kudos_count: 25, points_given: 750 },
-    ]);
-    setTopRecognized([
-      { user_id: 6, first_name: "Rahul", last_name: "Patel", designation: "Senior Developer", kudos_count: 52, points_earned: 1560 },
-      { user_id: 7, first_name: "Sneha", last_name: "Gupta", designation: "QA Engineer", kudos_count: 41, points_earned: 1230 },
-      { user_id: 3, first_name: "Vikram", last_name: "Singh", designation: "DevOps Lead", kudos_count: 36, points_earned: 1080 },
-      { user_id: 8, first_name: "Arjun", last_name: "Menon", designation: "Frontend Developer", kudos_count: 30, points_earned: 900 },
-      { user_id: 9, first_name: "Divya", last_name: "Krishnan", designation: "Data Analyst", kudos_count: 27, points_earned: 810 },
-    ]);
   }
 
   if (loading) {
@@ -317,6 +284,7 @@ export function AnalyticsPage() {
 
   return (
     <div className="space-y-6">
+      {errors.length > 0 && <ErrorNotice message={`${tr("Failed to load")}: ${errors.map((name) => tr(name)).join(", ")}`} onRetry={fetchAll} />}
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -513,7 +481,9 @@ export function AnalyticsPage() {
             {tr("Share of employees per department who have sent or received kudos")}
           </p>
         </div>
-        {departments.length > 0 ? (
+        {errors.includes("Department Participation") ? (
+          <ErrorNotice message={tr("Failed to load department participation")} onRetry={fetchAll} />
+        ) : departments.length > 0 ? (
           <DepartmentTable departments={departments} />
         ) : (
           <div className="p-5">
@@ -530,6 +500,7 @@ export function AnalyticsPage() {
           silver / bronze chips), avatar initials with stable color per
           user, and per-user designation under the name. */}
       <div className="grid gap-6 lg:grid-cols-2">
+        {errors.includes("Top Recognizers") ? <ErrorNotice message={tr("Failed to load Top Recognizers")} onRetry={fetchAll} /> : (
         <TopUserList
           title="Top Recognizers"
           subtitle="Most active kudos senders"
@@ -538,6 +509,8 @@ export function AnalyticsPage() {
           metricKey="kudos_count"
           metricLabel="kudos sent"
         />
+        )}
+        {errors.includes("Top Recognized") ? <ErrorNotice message={tr("Failed to load Top Recognized")} onRetry={fetchAll} /> : (
         <TopUserList
           title="Top Recognized"
           subtitle="Most recognized employees"
@@ -546,6 +519,7 @@ export function AnalyticsPage() {
           metricKey="kudos_count"
           metricLabel="kudos received"
         />
+        )}
       </div>
     </div>
   );
