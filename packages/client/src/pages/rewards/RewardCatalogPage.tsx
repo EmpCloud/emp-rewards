@@ -2,10 +2,28 @@ import { useState, useEffect } from "react";
 import { Gift, Search, ShoppingCart, Coins, Loader2, Plus, AlertCircle } from "lucide-react";
 import { apiGet, apiPost } from "@/api/client";
 import { useAuthStore } from "@/lib/auth-store";
-import type { RewardCatalogItem, PointBalance, PaginatedResponse } from "@emp-rewards/shared";
+import type { RewardCatalogItem, PaginatedResponse } from "@emp-rewards/shared";
 import { REWARD_CATEGORIES } from "@emp-rewards/shared";
 import { tr } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
+
+function RewardImage({ imageUrl, name }: { imageUrl: string | null; name: string }) {
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const source = imageUrl?.trim();
+
+  if (!source || source === failedSource) {
+    return <Gift aria-hidden="true" className="h-16 w-16 text-amber-500 dark:text-amber-400" />;
+  }
+
+  return (
+    <img
+      src={source}
+      alt={name}
+      className="h-full w-full object-cover"
+      onError={() => setFailedSource(source)}
+    />
+  );
+}
 
 export function RewardCatalogPage() {
   const user = useAuthStore((s) => s.user);
@@ -305,26 +323,18 @@ export function RewardCatalogPage() {
             return (
               <div
                 key={reward.id}
-                className="group rounded-lg border border-gray-200 bg-white shadow-sm transition-shadow hover:shadow-md overflow-hidden"
+                className="group flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white shadow-sm transition-shadow hover:shadow-md overflow-hidden"
               >
                 {/* Image */}
-                <div className="relative h-40 bg-gradient-to-br from-amber-50 to-amber-100 flex items-center justify-center">
-                  {reward.image_url ? (
-                    <img
-                      src={reward.image_url}
-                      alt={reward.name}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <Gift className="h-16 w-16 text-amber-300" />
-                  )}
-                  <span className="absolute top-2 right-2 rounded-full bg-white/90 px-2.5 py-0.5 text-xs font-medium text-gray-700">
-                    {getCategoryLabel(reward.category)}
+                <div className="relative flex h-40 shrink-0 items-center justify-center bg-gradient-to-br from-brand-50 to-brand-100 dark:from-slate-800 dark:to-slate-900">
+                  <RewardImage imageUrl={reward.image_url} name={reward.name} />
+                  <span className="absolute top-2 right-2 max-w-[calc(100%-1rem)] truncate rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700 shadow-sm dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
+                    {tr(getCategoryLabel(reward.category))}
                   </span>
                 </div>
 
                 {/* Content */}
-                <div className="p-4">
+                <div className="flex flex-1 flex-col p-4">
                   <h3 className="font-semibold text-gray-900 truncate">{reward.name}</h3>
                   {reward.description && (
                     <p className="mt-1 text-sm text-gray-500 line-clamp-2">
@@ -332,7 +342,7 @@ export function RewardCatalogPage() {
                     </p>
                   )}
 
-                  <div className="mt-3 flex items-center justify-between">
+                  <div className="mt-auto flex items-center justify-between pt-3">
                     <div className="flex items-center gap-1.5">
                       <Coins className="h-4 w-4 text-amber-500" />
                       <span className="text-lg font-bold text-amber-600">
