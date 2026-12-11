@@ -9,6 +9,7 @@ import { PointTransactionType } from "@emp-rewards/shared";
 import type { QueryResult } from "../../db/adapters/interface";
 import { AppError, NotFoundError } from "../../utils/errors";
 import { logger } from "../../utils/logger";
+import { attachProfiles } from "../user-profiles";
 import * as pointsService from "../points/points.service";
 import * as badgeService from "../badge/badge.service";
 
@@ -131,9 +132,8 @@ export async function getChallenge(
   }
 
   const [participants] = await db.raw<any>(
-    `SELECT cp.*, u.first_name, u.last_name, u.designation
+    `SELECT cp.*
      FROM challenge_participants cp
-     LEFT JOIN empcloud.users u ON u.id = cp.user_id
      WHERE cp.challenge_id = ?
      ORDER BY cp.current_value DESC, cp.completed_at ASC`,
     [id],
@@ -143,7 +143,7 @@ export async function getChallenge(
 
   return {
     challenge,
-    participants: participants || [],
+    participants: await attachProfiles(orgId, participants || []),
     participantCount,
   };
 }
@@ -355,13 +355,12 @@ export async function getChallengeLeaderboard(
   }
 
   const [rows] = await db.raw<any>(
-    `SELECT cp.*, u.first_name, u.last_name, u.designation
+    `SELECT cp.*
      FROM challenge_participants cp
-     LEFT JOIN empcloud.users u ON u.id = cp.user_id
      WHERE cp.challenge_id = ?
      ORDER BY cp.current_value DESC, cp.completed_at ASC`,
     [challengeId],
   );
 
-  return rows || [];
+  return attachProfiles(orgId, rows || []);
 }
