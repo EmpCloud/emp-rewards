@@ -20,6 +20,7 @@ import { apiGet } from "@/api/client";
 import { getUser } from "@/lib/auth-store";
 import { cn, formatDate, getInitials, activeLocale } from "@/lib/utils";
 import { tr } from "@/lib/i18n";
+import { PointDebtNotice } from "@/components/PointDebtNotice";
 
 interface KudosItem {
   id: string;
@@ -178,6 +179,7 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-4">
+      <PointDebtNotice balance={Number(balance?.current_balance ?? 0)} />
       {/* ── Hero ───────────────────────────────────────────────────────── */}
       <div className="relative overflow-hidden rounded-2xl border border-gray-200 bg-gradient-to-br from-amber-50 via-white to-white px-5 py-4 dark:border-gray-800 dark:from-amber-500/10 dark:via-transparent">
         <Sparkles className="pointer-events-none absolute -right-4 -top-4 h-24 w-24 text-amber-500/10" />

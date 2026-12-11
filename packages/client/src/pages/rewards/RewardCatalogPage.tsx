@@ -6,6 +6,7 @@ import type { RewardCatalogItem, PaginatedResponse } from "@emp-rewards/shared";
 import { REWARD_CATEGORIES } from "@emp-rewards/shared";
 import { tr } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
+import { PointDebtNotice } from "@/components/PointDebtNotice";
 
 function RewardImage({ imageUrl, name }: { imageUrl: string | null; name: string }) {
   const [failedSource, setFailedSource] = useState<string | null>(null);
@@ -258,6 +259,7 @@ export function RewardCatalogPage() {
       </div>
 
       {/* Alerts */}
+      <PointDebtNotice balance={balance} />
       {error && (
         <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
           <AlertCircle className="h-4 w-4 shrink-0" />
