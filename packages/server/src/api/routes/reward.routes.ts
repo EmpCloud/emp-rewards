@@ -27,6 +27,7 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const orgId = req.user!.empcloudOrgId;
     const pagination = paginationSchema.parse(req.query);
+    const sort = z.enum(["created_at", "updated_at", "name", "points_cost", "category", "quantity_available"]).optional().parse(pagination.sort);
     const category = req.query.category as string | undefined;
     const search = z.string().trim().max(200).optional().parse(req.query.q);
     const is_active = req.query.is_active === "false" ? false : true;
@@ -37,7 +38,7 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
       category,
       search,
       is_active,
-      sort: pagination.sort,
+      sort,
       order: pagination.order,
     });
 
