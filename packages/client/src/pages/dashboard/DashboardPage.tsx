@@ -104,10 +104,12 @@ export function DashboardPage() {
     (async () => {
       setLoading(true);
       try {
-        const [balanceRes, kudosRes, badgesRes] = await Promise.all([
+        const [balanceRes, kudosRes, badgesRes, sentRes, receivedRes] = await Promise.all([
           apiGet<any>("/points/balance"),
           apiGet<any>("/kudos", { page: 1, perPage: 5 }),
           apiGet<any>("/badges/my"),
+          apiGet<any>("/kudos/sent", { page: 1, perPage: 1 }),
+          apiGet<any>("/kudos/received", { page: 1, perPage: 1 }),
         ]);
 
         if (balanceRes.success && balanceRes.data) {
@@ -117,10 +119,11 @@ export function DashboardPage() {
         if (kudosRes.success && kudosRes.data) {
           const allKudos: KudosItem[] = kudosRes.data.data || [];
           setRecentKudos(allKudos.slice(0, 5));
-          const userId = user?.empcloudUserId;
-          setKudosSentCount(allKudos.filter((k) => k.sender_id === userId).length);
-          setKudosReceivedCount(allKudos.filter((k) => k.receiver_id === userId).length);
+
         }
+
+        setKudosSentCount(sentRes.data?.total ?? 0);
+        setKudosReceivedCount(receivedRes.data?.total ?? 0);
 
         if (badgesRes.success && badgesRes.data) {
           setMyBadgeCount(Array.isArray(badgesRes.data) ? badgesRes.data.length : 0);
