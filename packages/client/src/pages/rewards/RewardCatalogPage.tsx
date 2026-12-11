@@ -1,11 +1,30 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Gift, Search, ShoppingCart, Coins, Loader2, Plus, AlertCircle } from "lucide-react";
 import { apiGet, apiPost } from "@/api/client";
 import { useAuthStore } from "@/lib/auth-store";
-import type { RewardCatalogItem, PointBalance, PaginatedResponse } from "@emp-rewards/shared";
+import type { RewardCatalogItem, PaginatedResponse } from "@emp-rewards/shared";
 import { REWARD_CATEGORIES } from "@emp-rewards/shared";
 import { tr } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
+import { PointDebtNotice } from "@/components/PointDebtNotice";
+
+function RewardImage({ imageUrl, name }: { imageUrl: string | null; name: string }) {
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const source = imageUrl?.trim();
+
+  if (!source || source === failedSource) {
+    return <Gift aria-hidden="true" className="h-16 w-16 text-amber-500 dark:text-amber-400" />;
+  }
+
+  return (
+    <img
+      src={source}
+      alt={name}
+      className="h-full w-full object-cover"
+      onError={() => setFailedSource(source)}
+    />
+  );
+}
 
 export function RewardCatalogPage() {
   const user = useAuthStore((s) => s.user);
@@ -23,6 +42,7 @@ export function RewardCatalogPage() {
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
+  const requestSequence = useRef(0);
 
   // Add reward form state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -37,20 +57,22 @@ export function RewardCatalogPage() {
   });
 
   const fetchRewards = async () => {
+    const request = ++requestSequence.current;
     try {
       setLoading(true);
       const params: Record<string, any> = { page, perPage: 12 };
       if (categoryFilter !== "all") params.category = categoryFilter;
+      if (search.trim()) params.q = search.trim();
 
       const res = await apiGet<PaginatedResponse<RewardCatalogItem>>("/rewards", params);
-      if (res.data) {
+      if (res.data && request === requestSequence.current) {
         setRewards(res.data.data);
         setTotalPages(res.data.totalPages);
       }
     } catch {
-      setError(tr("Failed to load rewards"));
+      if (request === requestSequence.current) setError(tr("Failed to load rewards"));
     } finally {
-      setLoading(false);
+      if (request === requestSequence.current) setLoading(false);
     }
   };
 
@@ -68,7 +90,7 @@ export function RewardCatalogPage() {
   useEffect(() => {
     fetchRewards();
     fetchBalance();
-  }, [page, categoryFilter]);
+  }, [page, categoryFilter, search]);
 
   const handleAddReward = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -117,11 +139,6 @@ export function RewardCatalogPage() {
       setRedeemingId(null);
     }
   };
-
-  const filteredRewards = rewards.filter((r) =>
-    r.name.toLowerCase().includes(search.toLowerCase()) ||
-    (r.description && r.description.toLowerCase().includes(search.toLowerCase()))
-  );
 
   const getCategoryLabel = (cat: string) =>
     REWARD_CATEGORIES.find((c) => c.value === cat)?.label || cat;
@@ -242,6 +259,7 @@ export function RewardCatalogPage() {
       </div>
 
       {/* Alerts */}
+      <PointDebtNotice balance={balance} />
       {error && (
         <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
           <AlertCircle className="h-4 w-4 shrink-0" />
@@ -263,7 +281,7 @@ export function RewardCatalogPage() {
             type="text"
             placeholder={tr("Search rewards...")}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             className="w-full rounded-lg border border-gray-300 py-2 pl-10 pr-4 text-sm focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
           />
         </div>
@@ -286,7 +304,7 @@ export function RewardCatalogPage() {
         <div className="flex h-64 items-center justify-center">
           <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
         </div>
-      ) : filteredRewards.length === 0 ? (
+      ) : rewards.length === 0 ? (
         <div className="rounded-lg border border-gray-200 bg-white p-12 text-center">
           <Gift className="mx-auto h-12 w-12 text-gray-300" />
           <p className="mt-3 text-sm text-gray-500">
@@ -297,7 +315,7 @@ export function RewardCatalogPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filteredRewards.map((reward) => {
+          {rewards.map((reward) => {
             const canAfford = balance >= reward.points_cost;
             const outOfStock = reward.quantity_available !== null && reward.quantity_available <= 0;
             const isRedeeming = redeemingId === reward.id;
@@ -305,26 +323,18 @@ export function RewardCatalogPage() {
             return (
               <div
                 key={reward.id}
-                className="group rounded-lg border border-gray-200 bg-white shadow-sm transition-shadow hover:shadow-md overflow-hidden"
+                className="group flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white shadow-sm transition-shadow hover:shadow-md overflow-hidden"
               >
                 {/* Image */}
-                <div className="relative h-40 bg-gradient-to-br from-amber-50 to-amber-100 flex items-center justify-center">
-                  {reward.image_url ? (
-                    <img
-                      src={reward.image_url}
-                      alt={reward.name}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <Gift className="h-16 w-16 text-amber-300" />
-                  )}
-                  <span className="absolute top-2 right-2 rounded-full bg-white/90 px-2.5 py-0.5 text-xs font-medium text-gray-700">
-                    {getCategoryLabel(reward.category)}
+                <div className="relative flex h-40 shrink-0 items-center justify-center bg-gradient-to-br from-brand-50 to-brand-100 dark:from-slate-800 dark:to-slate-900">
+                  <RewardImage imageUrl={reward.image_url} name={reward.name} />
+                  <span className="absolute top-2 right-2 max-w-[calc(100%-1rem)] truncate rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700 shadow-sm dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
+                    {tr(getCategoryLabel(reward.category))}
                   </span>
                 </div>
 
                 {/* Content */}
-                <div className="p-4">
+                <div className="flex flex-1 flex-col p-4">
                   <h3 className="font-semibold text-gray-900 truncate">{reward.name}</h3>
                   {reward.description && (
                     <p className="mt-1 text-sm text-gray-500 line-clamp-2">
@@ -332,7 +342,7 @@ export function RewardCatalogPage() {
                     </p>
                   )}
 
-                  <div className="mt-3 flex items-center justify-between">
+                  <div className="mt-auto flex items-center justify-between pt-3">
                     <div className="flex items-center gap-1.5">
                       <Coins className="h-4 w-4 text-amber-500" />
                       <span className="text-lg font-bold text-amber-600">

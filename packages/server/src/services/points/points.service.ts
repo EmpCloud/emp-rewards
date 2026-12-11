@@ -57,152 +57,43 @@ export async function getTransactions(
   });
 }
 
-// ---------------------------------------------------------------------------
-// earnPoints — atomically credit points
-// ---------------------------------------------------------------------------
-export async function earnPoints(
-  orgId: number,
-  userId: number,
-  amount: number,
-  type: PointTransactionType,
-  referenceType: string | null,
-  referenceId: string | null,
-  description: string | null,
-): Promise<PointTransaction> {
-  if (amount <= 0) {
-    throw new AppError(400, "INVALID_AMOUNT", "Earn amount must be positive");
-  }
-
-  const db = getDB();
-
-  // Upsert balance
-  const balance = await getBalance(orgId, userId);
-  const newEarned = Number(balance.total_earned) + amount;
-  const newBalance = Number(balance.current_balance) + amount;
-
-  await db.raw(
-    `UPDATE point_balances
-     SET total_earned = ?, current_balance = ?, updated_at = NOW()
-     WHERE id = ?`,
-    [newEarned, newBalance, balance.id],
-  );
-
-  // Create transaction
-  const txn = await db.create<PointTransaction>("point_transactions", {
-    id: uuidv4(),
-    organization_id: orgId,
-    user_id: userId,
-    type,
-    amount,
-    balance_after: newBalance,
-    reference_type: referenceType,
-    reference_id: referenceId,
-    description,
-  } as any);
-
-  logger.info(`Points earned: user=${userId} org=${orgId} amount=${amount} type=${type}`);
-  return txn;
+async function changePoints(orgId: number, userId: number, amount: number,
+  type: PointTransactionType, referenceType: string | null, referenceId: string | null,
+  description: string | null, mode: "earn" | "spend" | "adjust"): Promise<PointTransaction> {
+  return getDB().transaction(async (trx) => {
+    await trx.raw("INSERT INTO point_balances (id, organization_id, user_id, total_earned, total_redeemed, current_balance) VALUES (?, ?, ?, 0, 0, 0) ON DUPLICATE KEY UPDATE id = id",
+      [uuidv4(), orgId, userId]);
+    const [balances] = await trx.raw<[PointBalance[], unknown]>(
+      "SELECT * FROM point_balances WHERE organization_id = ? AND user_id = ? FOR UPDATE", [orgId, userId]);
+    const balance = balances[0];
+    const after = Number(balance.current_balance) + amount;
+    if (mode !== "earn" && after < 0) {
+      throw new AppError(400, "INSUFFICIENT_BALANCE", mode === "adjust" ? "Adjustment would result in negative balance" : "Not enough points to complete this action");
+    }
+    await trx.raw("UPDATE point_balances SET total_earned = total_earned + ?, total_redeemed = total_redeemed + ?, current_balance = current_balance + ?, updated_at = NOW() WHERE id = ? AND organization_id = ?",
+      [Math.max(0, amount), Math.max(0, -amount), amount, balance.id, orgId]);
+    const id = uuidv4();
+    await trx.raw("INSERT INTO point_transactions (id, organization_id, user_id, type, amount, balance_after, reference_type, reference_id, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [id, orgId, userId, type, amount, after, referenceType, referenceId, description]);
+    const [rows] = await trx.raw<[PointTransaction[], unknown]>("SELECT * FROM point_transactions WHERE id = ? AND organization_id = ?", [id, orgId]);
+    return rows[0];
+  });
 }
 
-// ---------------------------------------------------------------------------
-// spendPoints — validate balance, deduct
-// ---------------------------------------------------------------------------
-export async function spendPoints(
-  orgId: number,
-  userId: number,
-  amount: number,
-  type: PointTransactionType,
-  referenceType: string | null,
-  referenceId: string | null,
-  description: string | null,
-): Promise<PointTransaction> {
-  if (amount <= 0) {
-    throw new AppError(400, "INVALID_AMOUNT", "Spend amount must be positive");
-  }
-
-  const db = getDB();
-  const balance = await getBalance(orgId, userId);
-
-  if (Number(balance.current_balance) < amount) {
-    throw new AppError(400, "INSUFFICIENT_BALANCE", "Not enough points to complete this action");
-  }
-
-  const newRedeemed = Number(balance.total_redeemed) + amount;
-  const newBalance = Number(balance.current_balance) - amount;
-
-  await db.raw(
-    `UPDATE point_balances
-     SET total_redeemed = ?, current_balance = ?, updated_at = NOW()
-     WHERE id = ?`,
-    [newRedeemed, newBalance, balance.id],
-  );
-
-  const txn = await db.create<PointTransaction>("point_transactions", {
-    id: uuidv4(),
-    organization_id: orgId,
-    user_id: userId,
-    type,
-    amount: -amount,
-    balance_after: newBalance,
-    reference_type: referenceType,
-    reference_id: referenceId,
-    description,
-  } as any);
-
-  logger.info(`Points spent: user=${userId} org=${orgId} amount=${amount} type=${type}`);
-  return txn;
+export async function earnPoints(orgId: number, userId: number, amount: number, type: PointTransactionType,
+  referenceType: string | null, referenceId: string | null, description: string | null): Promise<PointTransaction> {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new AppError(400, "INVALID_AMOUNT", "Earn amount must be a positive integer");
+  return changePoints(orgId, userId, amount, type, referenceType, referenceId, description, "earn");
 }
 
-// ---------------------------------------------------------------------------
-// adjustPoints — admin manual adjustment (positive or negative)
-// ---------------------------------------------------------------------------
-export async function adjustPoints(
-  orgId: number,
-  userId: number,
-  amount: number,
-  description: string | null,
-): Promise<PointTransaction> {
-  const db = getDB();
-  const balance = await getBalance(orgId, userId);
+export async function spendPoints(orgId: number, userId: number, amount: number, type: PointTransactionType,
+  referenceType: string | null, referenceId: string | null, description: string | null): Promise<PointTransaction> {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw new AppError(400, "INVALID_AMOUNT", "Spend amount must be a positive integer");
+  return changePoints(orgId, userId, -amount, type, referenceType, referenceId, description, "spend");
+}
 
-  const newBalance = Number(balance.current_balance) + amount;
-  if (newBalance < 0) {
-    throw new AppError(400, "INSUFFICIENT_BALANCE", "Adjustment would result in negative balance");
-  }
-
-  const updates: Record<string, any> = {
-    current_balance: newBalance,
-  };
-  if (amount > 0) {
-    updates.total_earned = Number(balance.total_earned) + amount;
-  } else {
-    updates.total_redeemed = Number(balance.total_redeemed) + Math.abs(amount);
-  }
-
-  await db.raw(
-    `UPDATE point_balances
-     SET total_earned = ?, total_redeemed = ?, current_balance = ?, updated_at = NOW()
-     WHERE id = ?`,
-    [
-      amount > 0 ? Number(balance.total_earned) + amount : Number(balance.total_earned),
-      amount < 0 ? Number(balance.total_redeemed) + Math.abs(amount) : Number(balance.total_redeemed),
-      newBalance,
-      balance.id,
-    ],
-  );
-
-  const txn = await db.create<PointTransaction>("point_transactions", {
-    id: uuidv4(),
-    organization_id: orgId,
-    user_id: userId,
-    type: PointTransactionType.ADMIN_ADJUSTMENT,
-    amount,
-    balance_after: newBalance,
-    reference_type: null,
-    reference_id: null,
-    description: description || "Admin adjustment",
-  } as any);
-
-  logger.info(`Points adjusted: user=${userId} org=${orgId} amount=${amount}`);
-  return txn;
+export async function adjustPoints(orgId: number, userId: number, amount: number, description: string | null): Promise<PointTransaction> {
+  if (!Number.isSafeInteger(amount) || amount === 0) throw new AppError(400, "INVALID_AMOUNT", "Adjustment must be a nonzero integer");
+  return changePoints(orgId, userId, amount, PointTransactionType.ADMIN_ADJUSTMENT, null, null,
+    description || "Admin adjustment", "adjust");
 }

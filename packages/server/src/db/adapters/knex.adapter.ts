@@ -140,6 +140,14 @@ export class KnexAdapter implements IDBAdapter {
       }
     }
 
+    if (options?.search?.term) {
+      const { term, fields } = options.search;
+      const pattern = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+      query = query.where((builder) => {
+        for (const field of fields) builder.orWhere(field, "like", pattern);
+      });
+    }
+
     // Get total count
     const [{ count: total }] = await query.clone().count("* as count");
 

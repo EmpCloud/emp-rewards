@@ -115,7 +115,7 @@ router.put(
       const orgId = req.user!.empcloudOrgId;
       const rejectedBy = req.user!.empcloudUserId;
       const { id } = idParamSchema.parse(req.params);
-      const reason = req.body.reason as string | undefined;
+      const reason = req.body?.reason as string | undefined;
 
       const redemption = await redemptionService.rejectRedemption(
         orgId,

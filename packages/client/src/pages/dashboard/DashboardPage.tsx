@@ -20,6 +20,7 @@ import { apiGet } from "@/api/client";
 import { getUser } from "@/lib/auth-store";
 import { cn, formatDate, getInitials, activeLocale } from "@/lib/utils";
 import { tr } from "@/lib/i18n";
+import { PointDebtNotice } from "@/components/PointDebtNotice";
 
 interface KudosItem {
   id: string;
@@ -104,10 +105,12 @@ export function DashboardPage() {
     (async () => {
       setLoading(true);
       try {
-        const [balanceRes, kudosRes, badgesRes] = await Promise.all([
+        const [balanceRes, kudosRes, badgesRes, sentRes, receivedRes] = await Promise.all([
           apiGet<any>("/points/balance"),
           apiGet<any>("/kudos", { page: 1, perPage: 5 }),
           apiGet<any>("/badges/my"),
+          apiGet<any>("/kudos/sent", { page: 1, perPage: 1 }),
+          apiGet<any>("/kudos/received", { page: 1, perPage: 1 }),
         ]);
 
         if (balanceRes.success && balanceRes.data) {
@@ -117,10 +120,11 @@ export function DashboardPage() {
         if (kudosRes.success && kudosRes.data) {
           const allKudos: KudosItem[] = kudosRes.data.data || [];
           setRecentKudos(allKudos.slice(0, 5));
-          const userId = user?.empcloudUserId;
-          setKudosSentCount(allKudos.filter((k) => k.sender_id === userId).length);
-          setKudosReceivedCount(allKudos.filter((k) => k.receiver_id === userId).length);
+
         }
+
+        setKudosSentCount(sentRes.data?.total ?? 0);
+        setKudosReceivedCount(receivedRes.data?.total ?? 0);
 
         if (badgesRes.success && badgesRes.data) {
           setMyBadgeCount(Array.isArray(badgesRes.data) ? badgesRes.data.length : 0);
@@ -175,6 +179,7 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-4">
+      <PointDebtNotice balance={Number(balance?.current_balance ?? 0)} />
       {/* ── Hero ───────────────────────────────────────────────────────── */}
       <div className="relative overflow-hidden rounded-2xl border border-gray-200 bg-gradient-to-br from-amber-50 via-white to-white px-5 py-4 dark:border-gray-800 dark:from-amber-500/10 dark:via-transparent">
         <Sparkles className="pointer-events-none absolute -right-4 -top-4 h-24 w-24 text-amber-500/10" />

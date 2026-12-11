@@ -4,7 +4,8 @@
 // ============================================================================
 
 import { getDB } from "../../db/adapters";
-import { logger } from "../../utils/logger";
+import { getEmpCloudDB } from "../../db/empcloud";
+import { attachProfiles, getUserProfiles } from "../user-profiles";
 
 // ---------------------------------------------------------------------------
 // getOverview — high-level stats
@@ -168,94 +169,46 @@ export async function getCategoryBreakdown(orgId: number) {
 // getDepartmentParticipation — participation rates per department
 // ---------------------------------------------------------------------------
 export async function getDepartmentParticipation(orgId: number) {
-  const db = getDB();
-
-  // active_participants counts DEPARTMENT MEMBERS who sent or received a kudos.
-  // (Counting k.sender_id/k.receiver_id directly fanned in people outside the
-  // department, so participationRate could exceed 100%.) u.id is guaranteed to
-  // be a department member, so the participant count can never exceed
-  // total_employees and the rate stays within 0–100%.
-  const [rows] = await db.raw<any>(
-    `SELECT
-       u.department_id,
-       COALESCE(d.name, 'No Department') as department_name,
-       COUNT(DISTINCT u.id) as total_employees,
-       COUNT(DISTINCT CASE WHEN (k.sender_id = u.id OR k.receiver_id = u.id) THEN u.id END) as active_participants,
-       COUNT(k.id) as total_kudos
-     FROM empcloud.users u
-     LEFT JOIN empcloud.organization_departments d ON d.id = u.department_id AND d.organization_id = u.organization_id
-     LEFT JOIN kudos k ON (k.sender_id = u.id OR k.receiver_id = u.id) AND k.organization_id = ?
-     WHERE u.organization_id = ? AND u.status = 1
-     GROUP BY u.department_id, d.name
-     ORDER BY total_kudos DESC`,
-    [orgId, orgId],
-  );
-
-  return (rows || []).map((row: any) => ({
-    ...row,
-    participationRate: row.total_employees > 0
-      ? Math.min(100, Math.round((Number(row.active_participants) / Number(row.total_employees)) * 100))
-      : 0,
-  }));
+  const users = (await getUserProfiles(orgId)).filter((u) => Number(u.status) === 1);
+  const departments = await getEmpCloudDB()("organization_departments")
+    .where({ organization_id: orgId }).select("id", "name");
+  const names = new Map(departments.map((d: any) => [Number(d.id), d.name]));
+  const [kudos] = await getDB().raw<any>("SELECT id, sender_id, receiver_id FROM kudos WHERE organization_id = ?", [orgId]);
+  const groups = new Map<number | null, typeof users>();
+  for (const user of users) {
+    const id = user.department_id == null ? null : Number(user.department_id);
+    groups.set(id, [...(groups.get(id) || []), user]);
+  }
+  return Array.from(groups, ([id, members]) => {
+    const ids = new Set(members.map((u) => Number(u.id)));
+    const events = (kudos || []).filter((k: any) => ids.has(Number(k.sender_id)) || ids.has(Number(k.receiver_id)));
+    const participants = new Set<number>();
+    for (const k of events) {
+      if (ids.has(Number(k.sender_id))) participants.add(Number(k.sender_id));
+      if (ids.has(Number(k.receiver_id))) participants.add(Number(k.receiver_id));
+    }
+    return { department_id: id, department_name: names.get(id!) || "No Department",
+      total_employees: members.length, active_participants: participants.size, total_kudos: events.length,
+      participationRate: Math.round(participants.size / members.length * 100) };
+  }).sort((a, b) => b.total_kudos - a.total_kudos);
 }
 
-// ---------------------------------------------------------------------------
-// getTopRecognizers — top kudos senders
-// ---------------------------------------------------------------------------
 export async function getTopRecognizers(orgId: number, limit = 10) {
-  const db = getDB();
-
-  const [rows] = await db.raw<any>(
-    `SELECT
-       k.sender_id as user_id,
-       u.first_name,
-       u.last_name,
-       u.email,
-       u.designation,
-       COUNT(*) as kudos_count,
-       COALESCE(SUM(k.points), 0) as points_given
-     FROM kudos k
-     LEFT JOIN empcloud.users u ON u.id = k.sender_id
-     WHERE k.organization_id = ? AND k.is_anonymous = 0
-     GROUP BY k.sender_id, u.first_name, u.last_name, u.email, u.designation
-     ORDER BY kudos_count DESC
-     LIMIT ?`,
-    [orgId, limit],
-  );
-
-  return rows || [];
+  const [rows] = await getDB().raw<any>(
+    `SELECT sender_id as user_id, COUNT(*) as kudos_count, COALESCE(SUM(points), 0) as points_given
+     FROM kudos WHERE organization_id = ? AND is_anonymous = 0
+     GROUP BY sender_id ORDER BY kudos_count DESC, sender_id ASC LIMIT ?`, [orgId, limit]);
+  return attachProfiles(orgId, rows || []);
 }
 
-// ---------------------------------------------------------------------------
-// getTopRecognized — top kudos receivers
-// ---------------------------------------------------------------------------
 export async function getTopRecognized(orgId: number, limit = 10) {
-  const db = getDB();
-
-  const [rows] = await db.raw<any>(
-    `SELECT
-       k.receiver_id as user_id,
-       u.first_name,
-       u.last_name,
-       u.email,
-       u.designation,
-       COUNT(*) as kudos_count,
-       COALESCE(SUM(k.points), 0) as points_earned
-     FROM kudos k
-     LEFT JOIN empcloud.users u ON u.id = k.receiver_id
-     WHERE k.organization_id = ?
-     GROUP BY k.receiver_id, u.first_name, u.last_name, u.email, u.designation
-     ORDER BY kudos_count DESC
-     LIMIT ?`,
-    [orgId, limit],
-  );
-
-  return rows || [];
+  const [rows] = await getDB().raw<any>(
+    `SELECT receiver_id as user_id, COUNT(*) as kudos_count, COALESCE(SUM(points), 0) as points_earned
+     FROM kudos WHERE organization_id = ? GROUP BY receiver_id
+     ORDER BY kudos_count DESC, receiver_id ASC LIMIT ?`, [orgId, limit]);
+  return attachProfiles(orgId, rows || []);
 }
 
-// ---------------------------------------------------------------------------
-// getBudgetUtilization — budget spend vs allocation
-// ---------------------------------------------------------------------------
 export async function getBudgetUtilization(orgId: number) {
   const db = getDB();
 
@@ -288,163 +241,51 @@ export async function getBudgetUtilization(orgId: number) {
 // getManagerDashboard — recognition stats for a specific manager's team
 // ---------------------------------------------------------------------------
 export async function getManagerDashboard(orgId: number, managerId: number) {
-  const db = getDB();
-
-  // Get team members (users reporting to this manager)
-  const [teamMembers] = await db.raw<any>(
-    `SELECT id, first_name, last_name, email, designation
-     FROM empcloud.users
-     WHERE organization_id = ? AND reporting_to = ? AND status = 1`,
-    [orgId, managerId],
-  );
-
-  const team = teamMembers || [];
-  const teamSize = team.length;
-  const teamUserIds = team.map((m: any) => m.id);
-
-  if (teamSize === 0) {
-    return {
-      teamSize: 0,
-      kudosGivenThisMonth: 0,
-      teamKudosReceived: 0,
-      engagementScore: 0,
-      teamMembers: [],
-      trends: [],
-      orgAverageEngagement: 0,
-    };
+  const users = (await getUserProfiles(orgId)).filter((u) => Number(u.status) === 1);
+  const team = users.filter((u) => Number(u.reporting_manager_id) === managerId);
+  const ids = new Set(team.map((u) => Number(u.id)));
+  const [events] = await getDB().raw<any>(
+    `SELECT sender_id, receiver_id, created_at FROM kudos WHERE organization_id = ?
+     AND created_at >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)`, [orgId]);
+  const now = new Date();
+  const month = new Date(now.getFullYear(), now.getMonth(), 1);
+  const threeMonths = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate());
+  const recent = (events || []).filter((k: any) => new Date(k.created_at) >= threeMonths);
+  const monthly = (events || []).filter((k: any) => new Date(k.created_at) >= month);
+  const touchesTeam = (k: any) => ids.has(Number(k.sender_id)) || ids.has(Number(k.receiver_id));
+  const activeIds = new Set(users.map((u) => Number(u.id)));
+  const orgEvents = recent.filter((k: any) => activeIds.has(Number(k.sender_id)) || activeIds.has(Number(k.receiver_id)));
+  const trends = new Map<string, number>();
+  for (const k of (events || []).filter(touchesTeam)) {
+    const date = new Date(k.created_at);
+    const period = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+    trends.set(period, (trends.get(period) || 0) + 1);
   }
-
-  const placeholders = teamUserIds.map(() => "?").join(",");
-
-  // Kudos given by the manager this month
-  const [managerKudos] = await db.raw<any>(
-    `SELECT COUNT(*) as count FROM kudos
-     WHERE organization_id = ? AND sender_id = ?
-       AND YEAR(created_at) = YEAR(CURDATE()) AND MONTH(created_at) = MONTH(CURDATE())`,
-    [orgId, managerId],
-  );
-  const kudosGivenThisMonth = Number(managerKudos[0]?.count || 0);
-
-  // Team kudos received this month
-  const [teamReceived] = await db.raw<any>(
-    `SELECT COUNT(*) as count FROM kudos
-     WHERE organization_id = ? AND receiver_id IN (${placeholders})
-       AND YEAR(created_at) = YEAR(CURDATE()) AND MONTH(created_at) = MONTH(CURDATE())`,
-    [orgId, ...teamUserIds],
-  );
-  const teamKudosReceived = Number(teamReceived[0]?.count || 0);
-
-  // Engagement score: kudos per employee per month (last 3 months average)
-  const [engagementRows] = await db.raw<any>(
-    `SELECT COUNT(*) as total_kudos FROM kudos
-     WHERE organization_id = ?
-       AND (sender_id IN (${placeholders}) OR receiver_id IN (${placeholders}))
-       AND created_at >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)`,
-    [orgId, ...teamUserIds, ...teamUserIds],
-  );
-  const totalKudos3m = Number(engagementRows[0]?.total_kudos || 0);
-  const engagementScore = teamSize > 0 ? Math.round((totalKudos3m / teamSize / 3) * 10) / 10 : 0;
-
-  // Individual team member stats
-  const [memberStats] = await db.raw<any>(
-    `SELECT
-       u.id as user_id, u.first_name, u.last_name, u.designation,
-       COALESCE(ks.sent, 0) as kudos_sent,
-       COALESCE(kr.received, 0) as kudos_received
-     FROM empcloud.users u
-     LEFT JOIN (
-       SELECT sender_id, COUNT(*) as sent FROM kudos
-       WHERE organization_id = ? AND YEAR(created_at) = YEAR(CURDATE()) AND MONTH(created_at) = MONTH(CURDATE())
-       GROUP BY sender_id
-     ) ks ON ks.sender_id = u.id
-     LEFT JOIN (
-       SELECT receiver_id, COUNT(*) as received FROM kudos
-       WHERE organization_id = ? AND YEAR(created_at) = YEAR(CURDATE()) AND MONTH(created_at) = MONTH(CURDATE())
-       GROUP BY receiver_id
-     ) kr ON kr.receiver_id = u.id
-     WHERE u.organization_id = ? AND u.reporting_to = ? AND u.status = 1
-     ORDER BY kudos_received DESC`,
-    [orgId, orgId, orgId, managerId],
-  );
-
-  // Team engagement trend (last 6 months)
-  const [trendRows] = await db.raw<any>(
-    `SELECT
-       DATE_FORMAT(k.created_at, '%Y-%m') as period,
-       COUNT(*) as kudos_count
-     FROM kudos k
-     WHERE k.organization_id = ?
-       AND (k.sender_id IN (${placeholders}) OR k.receiver_id IN (${placeholders}))
-       AND k.created_at >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
-     GROUP BY DATE_FORMAT(k.created_at, '%Y-%m')
-     ORDER BY period ASC`,
-    [orgId, ...teamUserIds, ...teamUserIds],
-  );
-
-  // Org-wide average engagement for comparison
-  const [orgEngagement] = await db.raw<any>(
-    `SELECT
-       COUNT(DISTINCT k.id) as total_kudos,
-       COUNT(DISTINCT u.id) as total_employees
-     FROM empcloud.users u
-     LEFT JOIN kudos k ON (k.sender_id = u.id OR k.receiver_id = u.id)
-       AND k.organization_id = ? AND k.created_at >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)
-     WHERE u.organization_id = ? AND u.status = 1`,
-    [orgId, orgId],
-  );
-  const orgTotalKudos = Number(orgEngagement[0]?.total_kudos || 0);
-  const orgTotalEmployees = Number(orgEngagement[0]?.total_employees || 1);
-  const orgAverageEngagement = Math.round((orgTotalKudos / orgTotalEmployees / 3) * 10) / 10;
-
-  return {
-    teamSize,
-    kudosGivenThisMonth,
-    teamKudosReceived,
-    engagementScore,
-    teamMembers: memberStats || [],
-    trends: trendRows || [],
-    orgAverageEngagement,
-  };
+  return { teamSize: team.length,
+    kudosGivenThisMonth: monthly.filter((k: any) => Number(k.sender_id) === managerId).length,
+    teamKudosReceived: monthly.filter((k: any) => ids.has(Number(k.receiver_id))).length,
+    engagementScore: team.length ? Math.round(recent.filter(touchesTeam).length / team.length / 3 * 10) / 10 : 0,
+    orgAverageEngagement: users.length ? Math.round(orgEvents.length / users.length / 3 * 10) / 10 : 0,
+    teamMembers: team.map((u) => ({ user_id: u.id, first_name: u.first_name, last_name: u.last_name,
+      designation: u.designation, kudos_sent: monthly.filter((k: any) => Number(k.sender_id) === Number(u.id)).length,
+      kudos_received: monthly.filter((k: any) => Number(k.receiver_id) === Number(u.id)).length,
+    })).sort((a, b) => b.kudos_received - a.kudos_received),
+    trends: Array.from(trends, ([period, kudos_count]) => ({ period, kudos_count })).sort((a, b) => a.period.localeCompare(b.period)) };
 }
 
-// ---------------------------------------------------------------------------
-// getManagerComparison — all managers ranked by team engagement score
-// ---------------------------------------------------------------------------
 export async function getManagerComparison(orgId: number) {
-  const db = getDB();
-
-  // Get all managers (users who have direct reports)
-  const [managers] = await db.raw<any>(
-    `SELECT DISTINCT
-       m.id as manager_id,
-       m.first_name,
-       m.last_name,
-       m.designation,
-       COUNT(DISTINCT e.id) as team_size,
-       COALESCE(k_data.team_kudos, 0) as team_kudos_3m
-     FROM empcloud.users m
-     JOIN empcloud.users e ON e.reporting_to = m.id AND e.organization_id = ? AND e.status = 1
-     LEFT JOIN (
-       SELECT
-         u.reporting_to as mgr_id,
-         COUNT(DISTINCT k.id) as team_kudos
-       FROM empcloud.users u
-       JOIN kudos k ON (k.sender_id = u.id OR k.receiver_id = u.id)
-         AND k.organization_id = ? AND k.created_at >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)
-       WHERE u.organization_id = ? AND u.status = 1
-       GROUP BY u.reporting_to
-     ) k_data ON k_data.mgr_id = m.id
-     WHERE m.organization_id = ? AND m.status = 1
-     GROUP BY m.id, m.first_name, m.last_name, m.designation, k_data.team_kudos
-     ORDER BY team_kudos_3m DESC`,
-    [orgId, orgId, orgId, orgId],
-  );
-
-  return (managers || []).map((m: any, idx: number) => ({
-    ...m,
-    engagementScore: Number(m.team_size) > 0
-      ? Math.round((Number(m.team_kudos_3m) / Number(m.team_size) / 3) * 10) / 10
-      : 0,
-    rank: idx + 1,
-  }));
+  const users = (await getUserProfiles(orgId)).filter((u) => Number(u.status) === 1);
+  const [events] = await getDB().raw<any>(
+    `SELECT sender_id, receiver_id FROM kudos WHERE organization_id = ?
+     AND created_at >= DATE_SUB(CURDATE(), INTERVAL 3 MONTH)`, [orgId]);
+  return users.map((manager) => {
+    const team = users.filter((u) => Number(u.reporting_manager_id) === Number(manager.id));
+    const ids = new Set(team.map((u) => Number(u.id)));
+    const count = (events || []).filter((k: any) => ids.has(Number(k.sender_id)) || ids.has(Number(k.receiver_id))).length;
+    return { manager_id: manager.id, first_name: manager.first_name, last_name: manager.last_name,
+      designation: manager.designation, team_size: team.length, team_kudos_3m: count,
+      engagementScore: team.length ? Math.round(count / team.length / 3 * 10) / 10 : 0 };
+  }).filter((m) => m.team_size > 0).sort((a, b) => b.engagementScore - a.engagementScore || Number(a.manager_id) - Number(b.manager_id))
+    .map((m, i) => ({ ...m, rank: i + 1 }));
 }
+

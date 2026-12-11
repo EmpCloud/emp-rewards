@@ -9,6 +9,7 @@ import { authenticate, authorize } from "../middleware/auth.middleware";
 import * as challengeService from "../../services/challenge/challenge.service";
 import { sendSuccess, sendPaginated } from "../../utils/response";
 import { z } from "zod";
+import { paginationSchema } from "@emp-rewards/shared";
 
 const router = Router();
 
@@ -36,9 +37,8 @@ const createChallengeSchema = z.object({
 router.get("/", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const orgId = req.user!.empcloudOrgId;
-    const status = req.query.status as string | undefined;
-    const page = parseInt(req.query.page as string) || 1;
-    const perPage = parseInt(req.query.perPage as string) || 20;
+    const status = z.enum(["active", "upcoming", "ended", "completed", "cancelled"]).optional().parse(req.query.status);
+    const { page, perPage } = paginationSchema.parse(req.query);
     const result = await challengeService.listChallenges(orgId, { status, page, perPage });
     return sendPaginated(res, result.data, result.total, result.page, result.limit);
   } catch (err) {
