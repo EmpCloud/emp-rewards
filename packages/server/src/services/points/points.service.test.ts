@@ -1,220 +1,68 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-
-// ---------------------------------------------------------------------------
-// Mock DB adapter
-// ---------------------------------------------------------------------------
-
-const mockDB = {
-  create: vi.fn(),
-  findOne: vi.fn(),
-  findMany: vi.fn(),
-  findById: vi.fn(),
-  update: vi.fn(),
-  delete: vi.fn(),
-  count: vi.fn(),
-  raw: vi.fn(),
-};
-
-vi.mock("../../db/adapters", () => ({
-  getDB: () => mockDB,
-}));
-
-vi.mock("../../utils/logger", () => ({
-  logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
-}));
-
+import { PointTransactionType } from "@emp-rewards/shared";
+const db = vi.hoisted(() => ({ findOne: vi.fn(), create: vi.fn(), findMany: vi.fn(), raw: vi.fn(), transaction: vi.fn() }));
+vi.mock("../../db/adapters", () => ({ getDB: () => db }));
 import { getBalance, earnPoints, spendPoints, adjustPoints } from "./points.service";
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-const ORG_ID = 1;
-const USER_ID = 10;
-
-function makeBalance(overrides: Record<string, any> = {}) {
-  return {
-    id: "bal-1",
-    organization_id: ORG_ID,
-    user_id: USER_ID,
-    total_earned: 100,
-    total_redeemed: 20,
-    current_balance: 80,
-    ...overrides,
-  };
-}
-
-function makeTxn(overrides: Record<string, any> = {}) {
-  return {
-    id: "txn-1",
-    organization_id: ORG_ID,
-    user_id: USER_ID,
-    type: "kudos_received",
-    amount: 10,
-    balance_after: 90,
-    reference_type: null,
-    reference_id: null,
-    description: null,
-    created_at: new Date(),
-    ...overrides,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-describe("points.service", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+let balance: any;
+let ledger: any;
+beforeEach(() => {
+  vi.resetAllMocks();
+  balance = { id: "balance", current_balance: 80, total_earned: 100, total_redeemed: 20 };
+  ledger = null;
+  db.transaction.mockImplementation((fn) => fn({ raw: db.raw }));
+  db.raw.mockImplementation(async (sql: string, params: any[]) => {
+    if (sql.startsWith("SELECT * FROM point_balances")) return [[balance]];
+    if (sql.startsWith("INSERT INTO point_transactions")) ledger = { amount: params[4], balance_after: params[5] };
+    if (sql.startsWith("SELECT * FROM point_transactions")) return [[ledger]];
+    return [[], []];
   });
-
-  // -------------------------------------------------------------------------
-  // getBalance
-  // -------------------------------------------------------------------------
-  describe("getBalance", () => {
-    it("should return existing balance", async () => {
-      const balance = makeBalance();
-      mockDB.findOne.mockResolvedValue(balance);
-
-      const result = await getBalance(ORG_ID, USER_ID);
-
-      expect(result.current_balance).toBe(80);
-    });
-
-    it("should auto-create zero balance if none exists", async () => {
-      mockDB.findOne.mockResolvedValue(null);
-      const newBalance = makeBalance({ total_earned: 0, total_redeemed: 0, current_balance: 0 });
-      mockDB.create.mockResolvedValue(newBalance);
-
-      const result = await getBalance(ORG_ID, USER_ID);
-
-      expect(mockDB.create).toHaveBeenCalledWith(
-        "point_balances",
-        expect.objectContaining({
-          organization_id: ORG_ID,
-          user_id: USER_ID,
-          total_earned: 0,
-          current_balance: 0,
-        }),
-      );
-      expect(result.current_balance).toBe(0);
-    });
+});
+const earn = (amount: number) => earnPoints(1, 10, amount, PointTransactionType.KUDOS_RECEIVED, "kudos", "k1", "Thanks");
+const spend = (amount: number) => spendPoints(1, 10, amount, PointTransactionType.REDEMPTION, "reward", "r1", null);
+describe("points balance integrity", () => {
+  it("returns existing debt without clamping it", async () => {
+    db.findOne.mockResolvedValue({ ...balance, current_balance: -86 });
+    expect((await getBalance(1, 10)).current_balance).toBe(-86);
   });
-
-  // -------------------------------------------------------------------------
-  // earnPoints
-  // -------------------------------------------------------------------------
-  describe("earnPoints", () => {
-    it("should credit points and create transaction", async () => {
-      mockDB.findOne.mockResolvedValue(makeBalance());
-      mockDB.raw.mockResolvedValue(undefined);
-      mockDB.create.mockResolvedValue(makeTxn({ amount: 50, balance_after: 130 }));
-
-      const result = await earnPoints(
-        ORG_ID,
-        USER_ID,
-        50,
-        "kudos_received" as any,
-        "kudos",
-        "k-1",
-        "Kudos received",
-      );
-
-      expect(mockDB.raw).toHaveBeenCalledWith(
-        expect.stringContaining("UPDATE point_balances"),
-        [150, 130, "bal-1"], // total_earned=100+50, current_balance=80+50
-      );
-      expect(result.amount).toBe(50);
-    });
-
-    it("should throw if amount is zero or negative", async () => {
-      await expect(earnPoints(ORG_ID, USER_ID, 0, "kudos_received" as any, null, null, null)).rejects.toThrow("positive");
-      await expect(earnPoints(ORG_ID, USER_ID, -5, "kudos_received" as any, null, null, null)).rejects.toThrow("positive");
-    });
+  it("creates a zero balance for a new user", async () => {
+    db.findOne.mockResolvedValue(null); db.create.mockResolvedValue({ current_balance: 0 });
+    expect((await getBalance(1, 10)).current_balance).toBe(0);
   });
-
-  // -------------------------------------------------------------------------
-  // spendPoints
-  // -------------------------------------------------------------------------
-  describe("spendPoints", () => {
-    it("should deduct points and create a negative transaction", async () => {
-      mockDB.findOne.mockResolvedValue(makeBalance({ current_balance: 100 }));
-      mockDB.raw.mockResolvedValue(undefined);
-      mockDB.create.mockResolvedValue(makeTxn({ amount: -30, balance_after: 70 }));
-
-      const result = await spendPoints(
-        ORG_ID,
-        USER_ID,
-        30,
-        "redemption" as any,
-        "reward",
-        "r-1",
-        "Redeemed gift card",
-      );
-
-      expect(result.amount).toBe(-30);
-    });
-
-    it("should throw INSUFFICIENT_BALANCE when balance too low", async () => {
-      mockDB.findOne.mockResolvedValue(makeBalance({ current_balance: 5 }));
-
-      await expect(
-        spendPoints(ORG_ID, USER_ID, 50, "redemption" as any, null, null, null),
-      ).rejects.toThrow("Not enough points");
-    });
-
-    it("should throw if amount is zero or negative", async () => {
-      await expect(spendPoints(ORG_ID, USER_ID, 0, "redemption" as any, null, null, null)).rejects.toThrow("positive");
-    });
-
-    it("should handle exact balance (race condition guard)", async () => {
-      mockDB.findOne.mockResolvedValue(makeBalance({ current_balance: 30 }));
-      mockDB.raw.mockResolvedValue(undefined);
-      mockDB.create.mockResolvedValue(makeTxn({ amount: -30, balance_after: 0 }));
-
-      const result = await spendPoints(
-        ORG_ID,
-        USER_ID,
-        30,
-        "redemption" as any,
-        null,
-        null,
-        null,
-      );
-
-      expect(result.balance_after).toBe(0);
-    });
+  it("credits points and records the post-lock balance", async () => {
+    expect(await earn(50)).toEqual({ amount: 50, balance_after: 130 });
+    expect(db.raw).toHaveBeenCalledWith(expect.stringContaining("FOR UPDATE"), [1, 10]);
+    expect(db.raw).toHaveBeenCalledWith(expect.stringContaining("current_balance = current_balance + ?"), [50, 0, 50, "balance", 1]);
+    expect(db.create).not.toHaveBeenCalled();
   });
-
-  // -------------------------------------------------------------------------
-  // adjustPoints
-  // -------------------------------------------------------------------------
-  describe("adjustPoints", () => {
-    it("should positively adjust balance", async () => {
-      mockDB.findOne.mockResolvedValue(makeBalance({ current_balance: 50, total_earned: 50 }));
-      mockDB.raw.mockResolvedValue(undefined);
-      mockDB.create.mockResolvedValue(makeTxn({ amount: 20, balance_after: 70 }));
-
-      const result = await adjustPoints(ORG_ID, USER_ID, 20, "Admin bonus");
-
-      expect(result.amount).toBe(20);
+  it("allows earned points to reduce existing debt", async () => {
+    balance.current_balance = -86;
+    expect((await earn(20)).balance_after).toBe(-66);
+  });
+  it("spends an exact balance without going negative", async () => {
+    expect(await spend(80)).toEqual({ amount: -80, balance_after: 0 });
+  });
+  it("rejects overspending before the ledger write", async () => {
+    await expect(spend(81)).rejects.toThrow("Not enough points");
+    expect(ledger).toBeNull();
+  });
+  it.each([0, -1, NaN, 1.5])("rejects invalid earn/spend amount %s", async (amount) => {
+    await expect(earn(amount)).rejects.toThrow("positive integer");
+    await expect(spend(amount)).rejects.toThrow("positive integer");
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+  it("rejects a negative adjustment beyond the available balance", async () => {
+    await expect(adjustPoints(1, 10, -81, null)).rejects.toThrow("negative balance");
+    expect(ledger).toBeNull();
+  });
+  it("records a valid negative adjustment", async () => {
+    expect(await adjustPoints(1, 10, -10, null)).toEqual({ amount: -10, balance_after: 70 });
+  });
+  it("propagates ledger errors to trigger transaction rollback", async () => {
+    const normal = db.raw.getMockImplementation()!;
+    db.raw.mockImplementation(async (...args) => {
+      if (args[0].startsWith("INSERT INTO point_transactions")) throw new Error("ledger failure");
+      return normal(...args);
     });
-
-    it("should reject negative adjustment that would result in negative balance", async () => {
-      mockDB.findOne.mockResolvedValue(makeBalance({ current_balance: 10, total_earned: 10, total_redeemed: 0 }));
-
-      await expect(adjustPoints(ORG_ID, USER_ID, -20, "Penalty")).rejects.toThrow("negative balance");
-    });
-
-    it("should allow negative adjustment within balance", async () => {
-      mockDB.findOne.mockResolvedValue(makeBalance({ current_balance: 50, total_earned: 50, total_redeemed: 0 }));
-      mockDB.raw.mockResolvedValue(undefined);
-      mockDB.create.mockResolvedValue(makeTxn({ amount: -10, balance_after: 40 }));
-
-      const result = await adjustPoints(ORG_ID, USER_ID, -10, "Correction");
-
-      expect(result.amount).toBe(-10);
-    });
+    await expect(earn(20)).rejects.toThrow("ledger failure");
   });
 });

@@ -66,4 +66,5 @@ jobs:
           REDIS_HOST: 127.0.0.1
           NODE_ENV: test
           JWT_SECRET: test-secret
+          RUN_MYSQL_INTEGRATION: '1'
         run: pnpm --filter @emp-rewards/server exec vitest run --exclude 'src/__tests__/api.test.ts' --exclude 'src/__tests__/e2e.test.ts' --exclude 'src/__tests__/real-db/**' --exclude 'src/__tests__/coverage-push/**'

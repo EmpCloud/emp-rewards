@@ -1,3 +1,4 @@
+import { ErrorNotice } from "@/components/ErrorNotice";
 import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import {
@@ -69,6 +70,7 @@ export function ManagerDashboardPage() {
   const user = getUser();
   const [dashboard, setDashboard] = useState<ManagerDashboard | null>(null);
   const [managers, setManagers] = useState<ManagerComparison[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<"dashboard" | "comparison">(
     managerId ? "dashboard" : "comparison",
@@ -84,35 +86,16 @@ export function ManagerDashboardPage() {
 
   async function fetchDashboard(id: number) {
     setLoading(true);
+    setError(null);
     try {
       const res = await apiGet<ManagerDashboard>(`/analytics/manager/${id}`);
       if (res.success && res.data) {
         setDashboard(res.data);
       }
     } catch {
-      // fallback demo data
-      setDashboard({
-        teamSize: 8,
-        kudosGivenThisMonth: 12,
-        teamKudosReceived: 24,
-        engagementScore: 4.2,
-        orgAverageEngagement: 3.5,
-        teamMembers: [
-          { user_id: 1, first_name: "Rahul", last_name: "Patel", designation: "Senior Developer", kudos_sent: 5, kudos_received: 8 },
-          { user_id: 2, first_name: "Sneha", last_name: "Gupta", designation: "QA Engineer", kudos_sent: 3, kudos_received: 6 },
-          { user_id: 3, first_name: "Arjun", last_name: "Menon", designation: "Frontend Developer", kudos_sent: 4, kudos_received: 4 },
-          { user_id: 4, first_name: "Divya", last_name: "Krishnan", designation: "Data Analyst", kudos_sent: 2, kudos_received: 3 },
-          { user_id: 5, first_name: "Kiran", last_name: "Reddy", designation: "Backend Developer", kudos_sent: 1, kudos_received: 2 },
-        ],
-        trends: [
-          { period: "2025-10", kudos_count: 18 },
-          { period: "2025-11", kudos_count: 22 },
-          { period: "2025-12", kudos_count: 25 },
-          { period: "2026-01", kudos_count: 20 },
-          { period: "2026-02", kudos_count: 28 },
-          { period: "2026-03", kudos_count: 24 },
-        ],
-      });
+      setDashboard(null);
+      setManagers([]);
+      setError(tr("Failed to load manager analytics"));
     } finally {
       setLoading(false);
     }
@@ -120,19 +103,16 @@ export function ManagerDashboardPage() {
 
   async function fetchComparison() {
     setLoading(true);
+    setError(null);
     try {
       const res = await apiGet<ManagerComparison[]>("/analytics/managers");
       if (res.success && res.data) {
         setManagers(Array.isArray(res.data) ? res.data : []);
       }
     } catch {
-      // fallback demo data
-      setManagers([
-        { manager_id: 1, first_name: "Ananya", last_name: "Sharma", designation: "Engineering Manager", team_size: 8, team_kudos_3m: 72, engagementScore: 4.5, rank: 1 },
-        { manager_id: 2, first_name: "Meera", last_name: "Joshi", designation: "Product Manager", team_size: 6, team_kudos_3m: 45, engagementScore: 3.8, rank: 2 },
-        { manager_id: 3, first_name: "Vikram", last_name: "Singh", designation: "Design Lead", team_size: 4, team_kudos_3m: 28, engagementScore: 3.5, rank: 3 },
-        { manager_id: 4, first_name: "Sanjay", last_name: "Reddy", designation: "QA Manager", team_size: 5, team_kudos_3m: 20, engagementScore: 2.7, rank: 4 },
-      ]);
+      setDashboard(null);
+      setManagers([]);
+      setError(tr("Failed to load manager analytics"));
     } finally {
       setLoading(false);
     }
@@ -145,6 +125,8 @@ export function ManagerDashboardPage() {
       </div>
     );
   }
+
+  if (error) return <ErrorNotice message={error} onRetry={() => managerId ? fetchDashboard(Number(managerId)) : fetchComparison()} />;
 
   // Comparison view (all managers)
   if (!managerId) {

@@ -1,3 +1,4 @@
+import { ErrorNotice } from "@/components/ErrorNotice";
 import toast from "react-hot-toast";
 import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
@@ -51,6 +52,7 @@ export function ChallengeDetailPage() {
   const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [participantCount, setParticipantCount] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -64,6 +66,7 @@ export function ChallengeDetailPage() {
 
   async function fetchChallenge() {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await apiGet<any>(`/challenges/${id}`);
       if (res.success && res.data) {
@@ -71,8 +74,9 @@ export function ChallengeDetailPage() {
         setParticipants(res.data.participants || []);
         setParticipantCount(res.data.participantCount || 0);
       }
-    } catch {
-      // handled by interceptor
+    } catch (error: any) {
+      setChallenge(null);
+      if (error.response?.status !== 404) setLoadError(tr("Failed to load challenge"));
     } finally {
       setLoading(false);
     }
@@ -119,6 +123,8 @@ export function ChallengeDetailPage() {
       </div>
     );
   }
+
+  if (loadError) return <ErrorNotice message={loadError} onRetry={fetchChallenge} />;
 
   if (!challenge) {
     return (
@@ -223,7 +229,7 @@ export function ChallengeDetailPage() {
           >
             {refreshing ? tr("Refreshing...") : tr("Refresh Progress")}
           </button>
-          {isAdmin && challenge.status === "active" && (
+          {isAdmin && (challenge.status === "active" || challenge.status === "ended") && (
             <button
               onClick={handleComplete}
               className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700"

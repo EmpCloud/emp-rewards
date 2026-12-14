@@ -17,13 +17,14 @@ interface Challenge {
   start_date: string;
   end_date: string;
   reward_points: number;
-  status: "upcoming" | "active" | "completed" | "cancelled";
+  status: "upcoming" | "active" | "ended" | "completed" | "cancelled";
   created_at: string;
 }
 
 const STATUS_TABS = [
   { key: "active", label: "Active" },
   { key: "upcoming", label: "Upcoming" },
+  { key: "ended", label: "Ended" },
   { key: "completed", label: "Completed" },
 ] as const;
 
