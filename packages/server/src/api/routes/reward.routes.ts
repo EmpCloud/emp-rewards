@@ -12,7 +12,6 @@ import {
   idParamSchema,
 } from "@emp-rewards/shared";
 import { ValidationError } from "../../utils/errors";
-import { z } from "zod";
 import type { ApiResponse } from "@emp-rewards/shared";
 
 const router = Router();
@@ -29,11 +28,10 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
     const pagination = paginationSchema.parse(req.query);
     const sort = z.enum(["created_at", "updated_at", "name", "points_cost", "category", "quantity_available"]).optional().parse(pagination.sort);
     const category = req.query.category as string | undefined;
-    const search = z.string().trim().max(200).optional().parse(req.query.q);
+    const search = z.string().trim().max(200).optional().parse(req.query.search ?? req.query.q);
     const is_active = req.query.is_active === "false" ? false : true;
 
     const result = await rewardService.listRewards(orgId, {
-      search: z.string().trim().max(200).optional().parse(req.query.search),
       page: pagination.page,
       perPage: pagination.perPage,
       category,
