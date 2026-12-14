@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Gift, Search, ShoppingCart, Coins, Loader2, Plus, AlertCircle } from "lucide-react";
 import { apiGet, apiPost } from "@/api/client";
 import { useAuthStore } from "@/lib/auth-store";
-import type { RewardCatalogItem, PointBalance, PaginatedResponse } from "@emp-rewards/shared";
+import type { RewardCatalogItem, PaginatedResponse } from "@emp-rewards/shared";
 import { REWARD_CATEGORIES } from "@emp-rewards/shared";
 import { tr } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
@@ -11,18 +12,15 @@ export function RewardCatalogPage() {
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.role === "org_admin" || user?.role === "hr_admin" || user?.role === "super_admin";
 
-  const [rewards, setRewards] = useState<RewardCatalogItem[]>([]);
-  const [balance, setBalance] = useState<number>(0);
-  const [loading, setLoading] = useState(true);
   const [redeemingId, setRedeemingId] = useState<string | null>(null);
   // Redeem confirmation modal (replaces the native confirm())
   const [confirmReward, setConfirmReward] = useState<{ id: string; name: string; points_cost: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
 
   // Add reward form state
   const [showAddForm, setShowAddForm] = useState(false);
@@ -36,39 +34,36 @@ export function RewardCatalogPage() {
     image_url: "",
   });
 
-  const fetchRewards = async () => {
-    try {
-      setLoading(true);
+  useEffect(() => {
+    const timer = setTimeout(() => { setSearchTerm(search.trim()); setPage(1); }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const rewardsQuery = useQuery({
+    queryKey: ["rewards", page, categoryFilter, searchTerm],
+    queryFn: async () => {
       const params: Record<string, any> = { page, perPage: 12 };
       if (categoryFilter !== "all") params.category = categoryFilter;
-
+      if (searchTerm) params.search = searchTerm;
       const res = await apiGet<PaginatedResponse<RewardCatalogItem>>("/rewards", params);
-      if (res.data) {
-        setRewards(res.data.data);
-        setTotalPages(res.data.totalPages);
-      }
-    } catch {
-      setError(tr("Failed to load rewards"));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchBalance = async () => {
-    try {
+      if (!res.success || !res.data) throw new Error("Failed to load rewards");
+      return res.data;
+    },
+  });
+  const balanceQuery = useQuery({
+    queryKey: ["points-balance"],
+    queryFn: async () => {
       const res = await apiGet<{ current_balance: number }>("/points/balance");
-      if (res.data) {
-        setBalance(res.data.current_balance);
-      }
-    } catch {
-      // Balance endpoint may not exist yet — default to 0
-    }
-  };
-
-  useEffect(() => {
-    fetchRewards();
-    fetchBalance();
-  }, [page, categoryFilter]);
+      if (!res.success || !res.data) throw new Error("Failed to load balance");
+      return Number(res.data.current_balance);
+    },
+  });
+  const rewards = rewardsQuery.data?.data ?? [];
+  const totalPages = Math.max(1, rewardsQuery.data?.totalPages ?? 1);
+  const balance = balanceQuery.isError ? null : balanceQuery.data ?? null;
+  const loading = rewardsQuery.isLoading;
+  const fetchRewards = () => void rewardsQuery.refetch();
+  const fetchBalance = () => void balanceQuery.refetch();
 
   const handleAddReward = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,7 +71,7 @@ export function RewardCatalogPage() {
     setError(null);
     try {
       await apiPost("/rewards", {
-        name: addForm.name,
+        name: addForm.name.trim(),
         description: addForm.description || null,
         category: addForm.category,
         points_cost: Number(addForm.points_cost),
@@ -118,18 +113,13 @@ export function RewardCatalogPage() {
     }
   };
 
-  const filteredRewards = rewards.filter((r) =>
-    r.name.toLowerCase().includes(search.toLowerCase()) ||
-    (r.description && r.description.toLowerCase().includes(search.toLowerCase()))
-  );
-
   const getCategoryLabel = (cat: string) =>
     REWARD_CATEGORIES.find((c) => c.value === cat)?.label || cat;
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">{tr("Reward Catalog")}</h1>
           <p className="mt-1 text-sm text-gray-500">{tr("Browse and redeem rewards with your points.")}</p>
@@ -137,7 +127,7 @@ export function RewardCatalogPage() {
         {isAdmin && (
           <button
             onClick={() => setShowAddForm(!showAddForm)}
-            className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 transition-colors"
+            className="inline-flex items-center gap-2 rounded-lg bg-amber-700 px-4 py-2 text-sm font-medium text-white hover:bg-amber-800 transition-colors"
           >
             <Plus className="h-4 w-4" />
             {showAddForm ? tr("Cancel") : tr("Add Reward")}
@@ -151,10 +141,11 @@ export function RewardCatalogPage() {
           <h3 className="text-sm font-semibold text-gray-900">{tr("New Reward")}</h3>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">{tr("Name")}</label>
+              <label htmlFor="reward-name" className="block text-xs font-medium text-gray-700 mb-1">{tr("Name")}</label>
               <input
                 type="text"
                 required
+                id="reward-name"
                 value={addForm.name}
                 onChange={(e) => setAddForm((f) => ({ ...f, name: e.target.value }))}
                 placeholder={tr("e.g. Amazon Gift Card")}
@@ -162,8 +153,9 @@ export function RewardCatalogPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">{tr("Category")}</label>
+              <label htmlFor="reward-category" className="block text-xs font-medium text-gray-700 mb-1">{tr("Category")}</label>
               <select
+                id="reward-category"
                 value={addForm.category}
                 onChange={(e) => setAddForm((f) => ({ ...f, category: e.target.value }))}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
@@ -174,21 +166,23 @@ export function RewardCatalogPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">{tr("Points Cost")}</label>
+              <label htmlFor="reward-points-cost" className="block text-xs font-medium text-gray-700 mb-1">{tr("Points Cost")}</label>
               <input
                 type="number"
                 required
                 min={1}
+                id="reward-points-cost"
                 value={addForm.points_cost}
                 onChange={(e) => setAddForm((f) => ({ ...f, points_cost: parseInt(e.target.value) || 0 }))}
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">{tr("Quantity (blank = unlimited)")}</label>
+              <label htmlFor="reward-quantity-available" className="block text-xs font-medium text-gray-700 mb-1">{tr("Quantity (blank = unlimited)")}</label>
               <input
                 type="number"
                 min={0}
+                id="reward-quantity-available"
                 value={addForm.quantity_available}
                 onChange={(e) => setAddForm((f) => ({ ...f, quantity_available: e.target.value }))}
                 placeholder={tr("Unlimited")}
@@ -196,9 +190,10 @@ export function RewardCatalogPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">{tr("Image URL (optional)")}</label>
+              <label htmlFor="reward-image-url" className="block text-xs font-medium text-gray-700 mb-1">{tr("Image URL (optional)")}</label>
               <input
                 type="text"
+                id="reward-image-url"
                 value={addForm.image_url}
                 onChange={(e) => setAddForm((f) => ({ ...f, image_url: e.target.value }))}
                 placeholder="https://..."
@@ -206,7 +201,7 @@ export function RewardCatalogPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">{tr("Description")}</label>
+              <label htmlFor="reward-description" className="block text-xs font-medium text-gray-700 mb-1">{tr("Description")}</label>
               <input
                 type="text"
                 value={tr(addForm.description)}
@@ -219,8 +214,8 @@ export function RewardCatalogPage() {
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={addingReward || !addForm.name}
-              className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50 transition-colors"
+              disabled={addingReward || !addForm.name.trim()}
+              className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-medium text-white hover:bg-amber-800 disabled:opacity-50 transition-colors"
             >
               {addingReward ? tr("Adding...") : tr("Add Reward")}
             </button>
@@ -229,14 +224,15 @@ export function RewardCatalogPage() {
       )}
 
       {/* Points Balance Banner */}
-      <div className="rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 p-6 text-white shadow-sm">
+      <div className="rounded-lg bg-gradient-to-r from-amber-700 to-amber-800 p-6 text-white shadow-sm">
         <div className="flex items-center gap-3">
           <div className="rounded-full bg-white/20 p-3">
             <Coins className="h-6 w-6" />
           </div>
           <div>
             <p className="text-sm font-medium text-amber-100">{tr("Your Point Balance")}</p>
-            <p className="text-3xl font-bold">{balance.toLocaleString(activeLocale())}  {tr("pts")}</p>
+            <p className="text-3xl font-bold">{balanceQuery.isLoading ? tr("Loading balance…") : balance === null ? tr("Balance unavailable") : `${balance.toLocaleString(activeLocale())} ${tr("pts")}`}</p>
+            {balanceQuery.isError && <button type="button" onClick={fetchBalance} className="mt-2 rounded px-2 py-1 underline focus-visible:outline focus-visible:outline-2">{tr("Retry balance")}</button>}
           </div>
         </div>
       </div>
@@ -260,6 +256,7 @@ export function RewardCatalogPage() {
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
           <input
+            aria-label={tr("Search rewards")}
             type="text"
             placeholder={tr("Search rewards...")}
             value={search}
@@ -268,6 +265,7 @@ export function RewardCatalogPage() {
           />
         </div>
         <select
+          aria-label={tr("Reward category")}
           value={categoryFilter}
           onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}
           className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
@@ -286,7 +284,12 @@ export function RewardCatalogPage() {
         <div className="flex h-64 items-center justify-center">
           <Loader2 className="h-8 w-8 animate-spin text-amber-600" />
         </div>
-      ) : filteredRewards.length === 0 ? (
+      ) : rewardsQuery.isError ? (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-5 text-red-800">
+          <p>{tr("Unable to load rewards. The catalog is currently unavailable.")}</p>
+          <button type="button" onClick={fetchRewards} className="mt-3 rounded border border-red-300 px-4 py-2 font-semibold">{tr("Retry rewards")}</button>
+        </div>
+      ) : rewards.length === 0 ? (
         <div className="rounded-lg border border-gray-200 bg-white p-12 text-center">
           <Gift className="mx-auto h-12 w-12 text-gray-300" />
           <p className="mt-3 text-sm text-gray-500">
@@ -297,8 +300,8 @@ export function RewardCatalogPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filteredRewards.map((reward) => {
-            const canAfford = balance >= reward.points_cost;
+          {rewards.map((reward) => {
+            const canAfford = balance !== null && balance >= reward.points_cost;
             const outOfStock = reward.quantity_available !== null && reward.quantity_available <= 0;
             const isRedeeming = redeemingId === reward.id;
 
@@ -363,13 +366,15 @@ export function RewardCatalogPage() {
                     className={`mt-4 w-full rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
                       !canAfford || outOfStock
                         ? "cursor-not-allowed bg-gray-100 text-gray-400"
-                        : "bg-amber-600 text-white hover:bg-amber-700"
+                        : "bg-amber-700 text-white hover:bg-amber-800"
                     }`}
                   >
                     {isRedeeming ? (
                       <Loader2 className="mx-auto h-4 w-4 animate-spin" />
                     ) : outOfStock ? (
                       tr("Out of Stock")
+                    ) : balance === null ? (
+                      tr("Check balance first")
                     ) : !canAfford ? (
                       tr("Insufficient Points")
                     ) : (
@@ -431,12 +436,12 @@ export function RewardCatalogPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-600">{tr("Your balance")}</span>
-                <span className="font-medium text-gray-900">{balance.toLocaleString(activeLocale())}  {tr("pts")}</span>
+                <span className="font-medium text-gray-900">{balance === null ? tr("Balance unavailable") : `${balance.toLocaleString(activeLocale())} ${tr("pts")}`}</span>
               </div>
               <div className="flex justify-between border-t border-amber-100 pt-1.5">
                 <span className="text-gray-600">{tr("Balance after")}</span>
                 <span className="font-semibold text-gray-900">
-                  {(balance - confirmReward.points_cost).toLocaleString(activeLocale())}  {tr("pts")}
+                  {balance === null ? tr("Balance unavailable") : `${(balance - confirmReward.points_cost).toLocaleString(activeLocale())} ${tr("pts")}`}
                 </span>
               </div>
             </div>
@@ -450,7 +455,8 @@ export function RewardCatalogPage() {
               </button>
               <button
                 onClick={() => handleRedeem(confirmReward.id, confirmReward.name)}
-                className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700"
+                disabled={balance === null || balance < confirmReward.points_cost || redeemingId !== null}
+                className="rounded-lg bg-amber-700 px-4 py-2 text-sm font-medium text-white hover:bg-amber-800"
               >
 
                 {tr("Confirm Redeem")}

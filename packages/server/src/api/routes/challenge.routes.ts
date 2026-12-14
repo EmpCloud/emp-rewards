@@ -19,7 +19,7 @@ router.use(authenticate);
 // Validators
 // ---------------------------------------------------------------------------
 const createChallengeSchema = z.object({
-  title: z.string().min(1).max(255),
+  title: z.string().trim().min(1).max(255),
   description: z.string().max(2000).optional().nullable(),
   type: z.enum(["individual", "team", "department"]),
   metric: z.enum(["kudos_sent", "kudos_received", "points_earned", "badges_earned"]),

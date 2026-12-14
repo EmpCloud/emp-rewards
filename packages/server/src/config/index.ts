@@ -43,6 +43,12 @@ export const config = {
     refreshExpiry: process.env.JWT_REFRESH_EXPIRY || "7d",
   },
 
+  sso: {
+    publicKey: (process.env.EMPCLOUD_SSO_PUBLIC_KEY || "").replace(/\\n/g, "\n"),
+    issuer: process.env.EMPCLOUD_SSO_ISSUER || undefined,
+    clientId: process.env.EMPCLOUD_SSO_CLIENT_ID || "emp-rewards",
+  },
+
   // Email (kudos notifications, reward confirmations)
   email: {
     host: process.env.SMTP_HOST || "localhost",

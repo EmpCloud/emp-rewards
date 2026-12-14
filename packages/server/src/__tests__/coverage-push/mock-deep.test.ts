@@ -5,7 +5,7 @@
 //          analytics, reward, push services
 // =============================================================================
 
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ---------------------------------------------------------------------------
 // Mock DB adapter — intercepts all getDB() calls
@@ -90,6 +90,7 @@ vi.mock("../../utils/logger", () => ({
 vi.mock("../../config", () => ({
   config: {
     jwt: { secret: "test-secret-key-12345", accessExpiry: "1h", refreshExpiry: "7d" },
+    sso: { publicKey: "mock-public-key", clientId: "emp-rewards" },
     db: { host: "localhost", port: 3306, user: "root", password: "", name: "test", poolMin: 1, poolMax: 5 },
   },
 }));
@@ -1707,9 +1708,11 @@ describe("Kudos Service (mock)", () => {
   });
 
   it("deleteKudos — success", async () => {
-    mockDB.findById.mockResolvedValueOnce({ id: "k1", organization_id: 1, sender_id: 10 });
+    const raw = vi.fn().mockResolvedValue([[]]);
+    raw.mockResolvedValueOnce([[{ id: "k1", organization_id: 1, sender_id: 10, receiver_id: 11 }]]);
+    mockDB.transaction = vi.fn((fn) => fn({ raw }));
     await kudosService.deleteKudos(1, "k1", 10);
-    expect(mockDB.delete).toHaveBeenCalled();
+    expect(raw).toHaveBeenCalledWith("DELETE FROM kudos WHERE id = ? AND organization_id = ?", ["k1", 1]);
   });
 
   it("deleteKudos — not found", async () => {
@@ -1925,35 +1928,40 @@ describe("Auth Service (mock)", () => {
     expect(result.user.orgName).toBe("USOrg");
   });
 
-  it("ssoLogin — invalid token (decode returns null)", async () => {
-    mockJwtDecode.mockReturnValueOnce(null);
-    await expect(authService.ssoLogin("invalid-token")).rejects.toThrow("Invalid SSO");
+  function mockVerifiedSSO(overrides: Record<string, unknown> = {}) {
+    mockJwtVerify.mockReturnValueOnce({ sub: "1", org_id: 1, jti: "test-jti", client_id: "emp-rewards", exp: Math.floor(Date.now() / 1000) + 300, ...overrides });
+    mockEmpCloudDB.mockReturnValueOnce({ where: vi.fn().mockReturnThis(), whereNull: vi.fn().mockReturnThis(), first: vi.fn().mockResolvedValue({ user_id: 1, organization_id: 1 }) });
+  }
+
+  it("ssoLogin — rejects null verified claims", async () => {
+    mockJwtVerify.mockReturnValueOnce(null);
+    await expect(authService.ssoLogin("invalid-token")).rejects.toThrow("Invalid or expired SSO");
   });
 
-  it("ssoLogin — invalid token (decode returns string)", async () => {
-    mockJwtDecode.mockReturnValueOnce("just-a-string");
-    await expect(authService.ssoLogin("string-token")).rejects.toThrow("Invalid SSO");
+  it("ssoLogin — rejects string verified claims", async () => {
+    mockJwtVerify.mockReturnValueOnce("just-a-string");
+    await expect(authService.ssoLogin("string-token")).rejects.toThrow("Invalid or expired SSO");
   });
 
   it("ssoLogin — missing user id in token", async () => {
-    mockJwtDecode.mockReturnValueOnce({ sub: undefined });
-    await expect(authService.ssoLogin("token-no-sub")).rejects.toThrow("missing user");
+    mockJwtVerify.mockReturnValueOnce({ sub: undefined });
+    await expect(authService.ssoLogin("token-no-sub")).rejects.toThrow("Invalid SSO claims");
   });
 
   it("ssoLogin — user not found", async () => {
-    mockJwtDecode.mockReturnValueOnce({ sub: "999" });
+    mockVerifiedSSO({ sub: "999" });
     (empcloudMock.findUserById as any).mockResolvedValueOnce(null);
     await expect(authService.ssoLogin("token")).rejects.toThrow("not found");
   });
 
   it("ssoLogin — inactive user", async () => {
-    mockJwtDecode.mockReturnValueOnce({ sub: "1" });
+    mockVerifiedSSO();
     (empcloudMock.findUserById as any).mockResolvedValueOnce({ id: 1, status: 0, organization_id: 1 });
     await expect(authService.ssoLogin("token")).rejects.toThrow("not found or inactive");
   });
 
   it("ssoLogin — success", async () => {
-    mockJwtDecode.mockReturnValueOnce({ sub: "1" });
+    mockVerifiedSSO();
     (empcloudMock.findUserById as any).mockResolvedValueOnce({
       id: 1, email: "sso@test.com", first_name: "SSO", last_name: "User",
       role: "employee", organization_id: 1, status: 1,
@@ -1964,7 +1972,7 @@ describe("Auth Service (mock)", () => {
   });
 
   it("ssoLogin — inactive org", async () => {
-    mockJwtDecode.mockReturnValueOnce({ sub: "1" });
+    mockVerifiedSSO();
     (empcloudMock.findUserById as any).mockResolvedValueOnce({
       id: 1, email: "sso@test.com", status: 1, organization_id: 1,
     });

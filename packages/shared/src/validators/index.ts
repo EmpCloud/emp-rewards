@@ -3,6 +3,10 @@
 // ============================================================================
 
 import { z } from "zod";
+
+const imageUrlSchema = z.string().trim().url().refine(
+  (value) => /^https?:\/\//i.test(value), "Image URL must use HTTP or HTTPS",
+);
 import {
   KudosVisibility,
   ReactionType,
@@ -24,7 +28,7 @@ import {
 export const sendKudosSchema = z.object({
   receiver_id: z.number().int().positive(),
   category_id: z.string().uuid().optional().nullable(),
-  message: z.string().min(1).max(1000),
+  message: z.string().trim().min(1).max(1000),
   points: z.number().int().min(0).optional(),
   visibility: z.nativeEnum(KudosVisibility).optional().default(KudosVisibility.PUBLIC),
   feedback_type: z.nativeEnum(FeedbackType).optional().default(FeedbackType.KUDOS),
@@ -38,7 +42,7 @@ export const addReactionSchema = z.object({
 
 export const addCommentSchema = z.object({
   kudos_id: z.string().uuid(),
-  content: z.string().min(1).max(500),
+  content: z.string().trim().min(1).max(500),
 });
 
 // ---------------------------------------------------------------------------
@@ -57,9 +61,9 @@ export const adjustPointsSchema = z.object({
 // ---------------------------------------------------------------------------
 
 export const createBadgeSchema = z.object({
-  name: z.string().min(1).max(100),
+  name: z.string().trim().min(1).max(100),
   description: z.string().max(500).optional().nullable(),
-  icon_url: z.string().url().optional().nullable(),
+  icon_url: imageUrlSchema.optional().nullable(),
   criteria_type: z.nativeEnum(BadgeCriteriaType),
   criteria_value: z.number().int().min(0).optional().nullable(),
   points_awarded: z.number().int().min(0).default(0),
@@ -77,12 +81,12 @@ export const awardBadgeSchema = z.object({
 // ---------------------------------------------------------------------------
 
 export const createRewardSchema = z.object({
-  name: z.string().min(1).max(200),
+  name: z.string().trim().min(1).max(200),
   description: z.string().max(1000).optional().nullable(),
   category: z.nativeEnum(RewardCategory),
   points_cost: z.number().int().positive(),
   monetary_value: z.number().int().min(0).optional().nullable(),
-  image_url: z.string().url().optional().nullable(),
+  image_url: imageUrlSchema.optional().nullable(),
   quantity_available: z.number().int().min(0).optional().nullable(),
   is_active: z.boolean().optional().default(true),
 });
@@ -106,7 +110,7 @@ export const reviewRedemptionSchema = z.object({
 // ---------------------------------------------------------------------------
 
 export const createNominationProgramSchema = z.object({
-  name: z.string().min(1).max(200),
+  name: z.string().trim().min(1).max(200),
   description: z.string().max(1000).optional().nullable(),
   frequency: z.nativeEnum(NominationFrequency),
   nominations_per_user: z.number().int().positive().default(1),
@@ -117,7 +121,7 @@ export const createNominationProgramSchema = z.object({
 });
 
 export const updateNominationProgramSchema = z.object({
-  name: z.string().min(1).max(200).optional(),
+  name: z.string().trim().min(1).max(200).optional(),
   description: z.string().max(1000).optional().nullable(),
   frequency: z.nativeEnum(NominationFrequency).optional(),
   nominations_per_user: z.number().int().positive().optional(),
@@ -130,7 +134,7 @@ export const updateNominationProgramSchema = z.object({
 export const submitNominationSchema = z.object({
   program_id: z.string().uuid(),
   nominee_id: z.number().int().positive(),
-  reason: z.string().min(1).max(2000),
+  reason: z.string().trim().min(1).max(2000),
 });
 
 export const reviewNominationSchema = z.object({
@@ -163,13 +167,13 @@ export const updateSettingsSchema = z.object({
   allow_self_kudos: z.boolean().optional(),
   allow_anonymous_kudos: z.boolean().optional(),
   default_visibility: z.nativeEnum(KudosVisibility).optional(),
-  points_currency_name: z.string().min(1).max(50).optional(),
+  points_currency_name: z.string().trim().min(1).max(50).optional(),
   require_category: z.boolean().optional(),
   require_message: z.boolean().optional(),
 });
 
 export const updateCategorySchema = z.object({
-  name: z.string().min(1).max(100).optional(),
+  name: z.string().trim().min(1).max(100).optional(),
   description: z.string().max(500).optional().nullable(),
   icon: z.string().max(50).optional().nullable(),
   color: z.string().max(20).optional().nullable(),
@@ -183,13 +187,13 @@ export const updateCategorySchema = z.object({
 // ---------------------------------------------------------------------------
 
 export const sendCelebrationWishSchema = z.object({
-  message: z.string().min(1).max(500),
+  message: z.string().trim().min(1).max(500),
 });
 
 export const createCustomCelebrationSchema = z.object({
   user_id: z.number().int().positive(),
   type: z.enum(["birthday", "work_anniversary", "new_joiner", "promotion", "custom"]),
-  title: z.string().min(1).max(255),
+  title: z.string().trim().min(1).max(255),
   description: z.string().max(2000).optional().nullable(),
   celebration_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   metadata: z.record(z.any()).optional().nullable(),

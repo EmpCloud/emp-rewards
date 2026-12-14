@@ -50,6 +50,7 @@ describe("Rewards Auth Middleware", () => {
       const req = mockReq({
         headers: { "x-internal-service": "empcloud-dashboard", "x-internal-secret": "rew-sec" },
         query: { organization_id: "9" },
+        method: "GET", originalUrl: "/api/v1/analytics/overview",
       });
       const next = vi.fn();
       authenticate(req, mockRes(), next);

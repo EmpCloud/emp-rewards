@@ -18,7 +18,7 @@ router.use(authenticate);
 // Validators
 // ---------------------------------------------------------------------------
 const createRuleSchema = z.object({
-  name: z.string().min(1).max(255),
+  name: z.string().trim().min(1).max(255),
   description: z.string().max(2000).optional().nullable(),
   trigger_type: z.enum([
     "work_anniversary",

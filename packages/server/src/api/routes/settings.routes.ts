@@ -25,13 +25,13 @@ const updateSettingsSchema = z.object({
   allow_self_kudos: z.boolean().optional(),
   allow_anonymous_kudos: z.boolean().optional(),
   default_visibility: z.enum(["public", "private"]).optional(),
-  points_currency_name: z.string().min(1).max(50).optional(),
+  points_currency_name: z.string().trim().min(1).max(50).optional(),
   require_category: z.boolean().optional(),
   require_message: z.boolean().optional(),
 });
 
 const createCategorySchema = z.object({
-  name: z.string().min(1, "Category name is required").max(100),
+  name: z.string().trim().min(1, "Category name is required").max(100),
   description: z.string().max(500).optional().nullable(),
   icon: z.string().max(50).optional().nullable(),
   color: z.string().max(20).optional().nullable(),
@@ -40,7 +40,7 @@ const createCategorySchema = z.object({
 });
 
 const updateCategorySchema = z.object({
-  name: z.string().min(1).max(100).optional(),
+  name: z.string().trim().min(1).max(100).optional(),
   description: z.string().max(500).optional().nullable(),
   icon: z.string().max(50).optional().nullable(),
   color: z.string().max(20).optional().nullable(),
@@ -56,7 +56,13 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const orgId = req.user!.empcloudOrgId;
     const settings = await settingsService.getSettings(orgId);
-    sendSuccess(res, settings);
+    const isAdmin = ["org_admin", "hr_admin", "super_admin"].includes(req.user!.role);
+    // Recognition forms need these public preferences, not integration secrets
+    // stored on the same row. New settings columns stay private by default.
+    const publicKeys = ["id", "organization_id", "points_per_kudos", "max_kudos_per_day",
+      "allow_self_kudos", "allow_anonymous_kudos", "default_visibility",
+      "points_currency_name", "require_category", "require_message"] as const;
+    sendSuccess(res, isAdmin ? settings : Object.fromEntries(publicKeys.map((key) => [key, settings[key]])));
   } catch (err) {
     next(err);
   }

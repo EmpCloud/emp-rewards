@@ -15,8 +15,8 @@ import {
   createOrganization,
   createUser,
 } from "../../db/empcloud";
-import { UnauthorizedError, ValidationError, ConflictError } from "../../utils/errors";
-import type { AuthPayload } from "../../api/middleware/auth.middleware";
+import { UnauthorizedError, ConflictError } from "../../utils/errors";
+import { mapEmpCloudRole, type AuthPayload } from "../../api/middleware/auth.middleware";
 
 interface LoginResult {
   user: {
@@ -80,7 +80,7 @@ export async function login(email: string, password: string): Promise<LoginResul
     empcloudUserId: user.id,
     empcloudOrgId: user.organization_id,
     rewardsProfileId: null,
-    role: user.role as AuthPayload["role"],
+    role: mapEmpCloudRole(user.role),
     email: user.email,
     firstName: user.first_name,
     lastName: user.last_name,
@@ -124,7 +124,7 @@ export async function register(data: RegisterData): Promise<LoginResult> {
     empcloudUserId: user.id,
     empcloudOrgId: org.id,
     rewardsProfileId: null,
-    role: user.role as AuthPayload["role"],
+    role: mapEmpCloudRole(user.role),
     email: user.email,
     firstName: user.first_name,
     lastName: user.last_name,
@@ -144,45 +144,47 @@ export async function register(data: RegisterData): Promise<LoginResult> {
 
 /**
  * SSO login: exchange an EMP Cloud RS256 JWT for a Rewards-specific HS256 JWT.
- * We decode the EMP Cloud token without cryptographic verification (the user
- * arrived via the trusted dashboard redirect) and validate the referenced user
- * exists and is active in the empcloud database before issuing our own tokens.
+ * Verify the provider signature and the live, tenant-bound OAuth token record
+ * before issuing Rewards tokens. Missing configuration or DB failures fail closed.
  */
 export async function ssoLogin(empcloudToken: string): Promise<LoginResult> {
-  const decoded = jwt.decode(empcloudToken);
-  if (!decoded || typeof decoded === "string") {
-    throw new UnauthorizedError("Invalid SSO token");
-  }
-
-  const userId = Number(decoded.sub);
-  if (!userId) {
-    throw new UnauthorizedError("SSO token missing user id");
-  }
-
-  // Best-effort token validation — skip if empcloud DB unavailable.
-  // Allow tokens that expired within the last hour since SSO is about
-  // establishing a new session — the user's identity is still valid.
+  if (!config.sso?.publicKey) throw new UnauthorizedError("SSO is not configured");
+  let decoded: jwt.JwtPayload;
   try {
-    if (decoded.jti) {
-      const { getEmpCloudDB } = await import("../../db/empcloud");
-      const empcloudDb = getEmpCloudDB();
-      const gracePeriod = new Date(Date.now() - 60 * 60 * 1000); // 1 hour ago
-      const tokenRow = await empcloudDb("oauth_access_tokens")
-        .where({ jti: decoded.jti })
-        .whereNull("revoked_at")
-        .where("expires_at", ">", gracePeriod)
-        .first();
-      if (!tokenRow) {
-        throw new UnauthorizedError("Invalid or expired SSO token");
-      }
+    const verified = jwt.verify(empcloudToken, config.sso.publicKey, {
+      algorithms: ["RS256"], issuer: config.sso.issuer,
+    });
+    if (!verified || typeof verified !== "object") throw new Error("Invalid claims");
+    decoded = verified;
+  } catch {
+    throw new UnauthorizedError("Invalid or expired SSO token");
+  }
+  const userId = Number(decoded.sub);
+  const orgId = Number(decoded.org_id);
+  if (!Number.isSafeInteger(userId) || userId <= 0 ||
+      !Number.isSafeInteger(orgId) || orgId <= 0 ||
+      typeof decoded.jti !== "string" || !decoded.jti ||
+      decoded.client_id !== config.sso.clientId ||
+      !Number.isFinite(decoded.exp) || decoded.exp! <= Date.now() / 1000) {
+    throw new UnauthorizedError("Invalid SSO claims");
+  }
+  const { getEmpCloudDB } = await import("../../db/empcloud");
+  try {
+    const tokenRow = await getEmpCloudDB()("oauth_access_tokens")
+      .where({ jti: decoded.jti, user_id: userId, organization_id: orgId, client_id: config.sso.clientId })
+      .whereNull("revoked_at")
+      .where("expires_at", ">", new Date())
+      .first();
+    if (!tokenRow) {
+      throw new UnauthorizedError("Invalid or expired SSO token");
     }
   } catch (err: any) {
     if (err instanceof UnauthorizedError) throw err;
-    // DB not initialized or unavailable — skip validation, user lookup below is sufficient
+    throw new UnauthorizedError("Unable to validate SSO session");
   }
 
   const user = await findUserById(userId);
-  if (!user || user.status !== 1) {
+  if (!user || user.status !== 1 || Number(user.organization_id) !== orgId) {
     throw new UnauthorizedError("User not found or inactive");
   }
 
@@ -195,7 +197,7 @@ export async function ssoLogin(empcloudToken: string): Promise<LoginResult> {
     empcloudUserId: user.id,
     empcloudOrgId: user.organization_id,
     rewardsProfileId: null,
-    role: user.role as AuthPayload["role"],
+    role: mapEmpCloudRole(user.role),
     email: user.email,
     firstName: user.first_name,
     lastName: user.last_name,
@@ -216,7 +218,7 @@ export async function ssoLogin(empcloudToken: string): Promise<LoginResult> {
 export async function refreshToken(token: string): Promise<{ accessToken: string; refreshToken: string }> {
   let decoded: any;
   try {
-    decoded = jwt.verify(token, config.jwt.secret);
+    decoded = jwt.verify(token, config.jwt.secret, { algorithms: ["HS256"] });
   } catch {
     throw new UnauthorizedError("Invalid or expired refresh token");
   }
@@ -239,7 +241,7 @@ export async function refreshToken(token: string): Promise<{ accessToken: string
     empcloudUserId: user.id,
     empcloudOrgId: user.organization_id,
     rewardsProfileId: null,
-    role: user.role as AuthPayload["role"],
+    role: mapEmpCloudRole(user.role),
     email: user.email,
     firstName: user.first_name,
     lastName: user.last_name,

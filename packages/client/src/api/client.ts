@@ -1,4 +1,4 @@
-import axios from "axios";
+import axios, { type InternalAxiosRequestConfig } from "axios";
 import type { ApiResponse } from "@emp-rewards/shared";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api/v1";
@@ -9,8 +9,17 @@ export const api = axios.create({
 });
 
 // Attach JWT token to every request
-api.interceptors.request.use((config) => {
+interface SessionRequest extends InternalAxiosRequestConfig {
+  _retry?: boolean;
+  _sessionToken?: string | null;
+}
+
+api.interceptors.request.use((config: SessionRequest) => {
   const token = localStorage.getItem("access_token");
+  if (config._retry && config._sessionToken !== token) {
+    throw new axios.CanceledError("Authentication session changed before retry");
+  }
+  if (!config._retry) config._sessionToken = token;
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -20,36 +29,39 @@ api.interceptors.request.use((config) => {
 // ---------------------------------------------------------------------------
 // Token refresh logic
 // ---------------------------------------------------------------------------
-let isRefreshing = false;
-let refreshSubscribers: ((token: string) => void)[] = [];
-
-function subscribeTokenRefresh(cb: (token: string) => void) {
-  refreshSubscribers.push(cb);
-}
-
-function onTokenRefreshed(newToken: string) {
-  refreshSubscribers.forEach((cb) => cb(newToken));
-  refreshSubscribers = [];
-}
+let pendingRefresh: { token: string; promise: Promise<string | null> } | null = null;
 
 async function tryRefreshToken(): Promise<string | null> {
   const refreshToken = localStorage.getItem("refresh_token");
+  const accessTokenBeforeRefresh = localStorage.getItem("access_token");
   if (!refreshToken) return null;
 
   try {
     const { data } = await axios.post<ApiResponse<{ accessToken: string; refreshToken: string }>>(
       `${API_BASE}/auth/refresh-token`,
       { refreshToken },
-      { headers: { "Content-Type": "application/json" } },
+      { headers: { "Content-Type": "application/json" }, timeout: 30_000 },
     );
+    if (localStorage.getItem("refresh_token") !== refreshToken ||
+        localStorage.getItem("access_token") !== accessTokenBeforeRefresh) {
+      throw new axios.CanceledError("Authentication session changed during refresh");
+    }
     if (data.success && data.data) {
       const { accessToken, refreshToken: newRefresh } = data.data;
+      if (typeof accessToken !== "string" || !accessToken || typeof newRefresh !== "string" || !newRefresh) {
+        throw new Error("Invalid token refresh response");
+      }
       localStorage.setItem("access_token", accessToken);
       localStorage.setItem("refresh_token", newRefresh);
       return accessToken;
     }
-  } catch {
-    // Refresh failed — token is truly expired
+    throw new Error("Invalid token refresh response");
+  } catch (error) {
+    if (localStorage.getItem("refresh_token") !== refreshToken ||
+        localStorage.getItem("access_token") !== accessTokenBeforeRefresh) throw error;
+    const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+    // Preserve the session during network failures and server outages.
+    if (status !== 401 && status !== 403) throw error;
   }
   return null;
 }
@@ -62,35 +74,40 @@ api.interceptors.response.use(
     const requestUrl = originalRequest?.url || "";
 
     // Skip refresh for auth endpoints
-    if (requestUrl.includes("/auth/sso") || requestUrl.includes("/auth/refresh-token") || requestUrl.includes("/auth/login")) {
+    if (["/auth/sso", "/auth/refresh-token", "/auth/login", "/auth/register"].some((path) => requestUrl.includes(path))) {
       return Promise.reject(error);
     }
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      if (isRefreshing) {
-        // Another request is already refreshing — wait for it
-        return new Promise((resolve) => {
-          subscribeTokenRefresh((newToken: string) => {
-            originalRequest.headers.Authorization = `Bearer ${newToken}`;
-            resolve(api(originalRequest));
-          });
-        });
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
+      if (originalRequest._sessionToken !== localStorage.getItem("access_token")) {
+        throw new axios.CanceledError("Authentication session changed during request");
       }
-
       originalRequest._retry = true;
-      isRefreshing = true;
-
-      const newToken = await tryRefreshToken();
-      isRefreshing = false;
+      const refreshToken = localStorage.getItem("refresh_token");
+      const requestAccessToken = localStorage.getItem("access_token");
+      if (!pendingRefresh || pendingRefresh.token !== refreshToken) {
+        const refresh = {
+          token: refreshToken || "",
+          promise: tryRefreshToken().finally(() => {
+            if (pendingRefresh === refresh) pendingRefresh = null;
+          }),
+        };
+        pendingRefresh = refresh;
+      }
+      const newToken = await pendingRefresh.promise;
 
       if (newToken) {
-        onTokenRefreshed(newToken);
+        if (localStorage.getItem("access_token") !== newToken) {
+          throw new axios.CanceledError("Authentication session changed before retry");
+        }
         originalRequest.headers.Authorization = `Bearer ${newToken}`;
+        originalRequest._sessionToken = newToken;
         return api(originalRequest);
       }
 
-      // Refresh failed — clear session and redirect to login with a flag so
-      // the login page can explain why the user was signed out.
+      // Refresh failed — clear session and redirect to login
+      if (localStorage.getItem("refresh_token") !== refreshToken ||
+          localStorage.getItem("access_token") !== requestAccessToken) return Promise.reject(error);
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
       localStorage.removeItem("user");

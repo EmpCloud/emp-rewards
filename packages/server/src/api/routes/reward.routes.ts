@@ -3,11 +3,11 @@
 // ============================================================================
 
 import { Router, Request, Response, NextFunction } from "express";
+import { z } from "zod";
 import { authenticate, authorize } from "../middleware/auth.middleware";
 import * as rewardService from "../../services/reward/reward.service";
 import {
   createRewardSchema,
-  redeemRewardSchema,
   paginationSchema,
   idParamSchema,
 } from "@emp-rewards/shared";
@@ -30,6 +30,7 @@ router.get("/", async (req: Request, res: Response, next: NextFunction) => {
     const is_active = req.query.is_active === "false" ? false : true;
 
     const result = await rewardService.listRewards(orgId, {
+      search: z.string().trim().max(200).optional().parse(req.query.search),
       page: pagination.page,
       perPage: pagination.perPage,
       category,

@@ -84,8 +84,6 @@ export function extractSSOToken(): string | null {
 
   // Mark that this session came from EMP Cloud SSO
   localStorage.setItem('sso_source', 'empcloud');
-  const returnUrl = params.get('return_url') || 'https://test-empcloud.empcloud.com/dashboard';
-  localStorage.setItem('empcloud_return_url', returnUrl);
 
   // Clean the URL immediately so the token doesn't linger
   const url = new URL(window.location.href);

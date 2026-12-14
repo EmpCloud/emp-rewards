@@ -34,11 +34,13 @@ const empQueryBuilder: any = {
 };
 vi.mock("../../db/empcloud", () => ({
   getEmpCloudDB: () => () => empQueryBuilder,
+  findUserById: vi.fn(async () => ({ id: 20, organization_id: 1, status: 1 })),
 }));
 
 vi.mock("../../utils/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }));
+
 
 // Mock dependent services
 vi.mock("../points/points.service", () => ({
@@ -62,8 +64,9 @@ vi.mock("../milestone/milestone.service", () => ({
   checkMilestones: vi.fn().mockResolvedValue([]),
 }));
 
-import { sendKudos, listKudos, deleteKudos, editKudos, addReaction, getKudos } from "./kudos.service";
+import { sendKudos, listKudos, deleteKudos, editKudos, addReaction } from "./kudos.service";
 import * as pointsService from "../points/points.service";
+import { findUserById } from "../../db/empcloud";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -136,6 +139,30 @@ describe("kudos.service", () => {
   // sendKudos
   // -------------------------------------------------------------------------
   describe("sendKudos", () => {
+    it("rejects a recipient from another organization before writing or crediting points", async () => {
+      mockDB.findOne.mockResolvedValue(null);
+      vi.mocked(findUserById).mockResolvedValueOnce({ organization_id: 2, status: 1 } as any);
+      await expect(sendKudos(ORG_ID, SENDER_ID, { receiver_id: RECEIVER_ID, message: "Thanks" })).rejects.toThrow("in your organization");
+      expect(mockDB.create).not.toHaveBeenCalled();
+      expect(pointsService.earnPoints).not.toHaveBeenCalled();
+    });
+    it("rejects caller-controlled point inflation", async () => {
+      mockDB.findOne.mockResolvedValue({ points_per_kudos: 10 });
+      await expect(sendKudos(ORG_ID, SENDER_ID, { receiver_id: RECEIVER_ID, message: "Thanks", points: 1000000 })).rejects.toThrow("allowance");
+      expect(mockDB.create).not.toHaveBeenCalled();
+    });
+    it("rejects categories belonging to a different organization", async () => {
+      mockDB.findOne.mockResolvedValue({ points_per_kudos: 10 });
+      mockDB.findById.mockResolvedValueOnce({ organization_id: 2, points_multiplier: 10 });
+      await expect(sendKudos(ORG_ID, SENDER_ID, { receiver_id: RECEIVER_ID, message: "Thanks", category_id: "foreign-category" })).rejects.toThrow("active category in your organization");
+      expect(mockDB.create).not.toHaveBeenCalled();
+    });
+    it("does not award a sender bonus for zero-point recognition", async () => {
+      mockDB.findOne.mockResolvedValue(null);
+      mockDB.create.mockResolvedValue(makeKudos({ points: 0 }));
+      await sendKudos(ORG_ID, SENDER_ID, { receiver_id: RECEIVER_ID, message: "Thanks", points: 0 });
+      expect(pointsService.earnPoints).not.toHaveBeenCalled();
+    });
     it("should create kudos and award points to receiver", async () => {
       // No settings - will use default 10 points
       mockDB.findOne.mockResolvedValue(null); // no recognition_settings
@@ -169,7 +196,7 @@ describe("kudos.service", () => {
     });
 
     it("should award sender bonus (10% of points)", async () => {
-      mockDB.findOne.mockResolvedValue(null);
+      mockDB.findOne.mockResolvedValue({ points_per_kudos: 100 });
       mockDB.create.mockResolvedValue(makeKudos({ points: 100 }));
 
       await sendKudos(ORG_ID, SENDER_ID, {
