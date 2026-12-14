@@ -1,3 +1,4 @@
+import { ErrorNotice } from "@/components/ErrorNotice";
 import { useState, useEffect, useCallback } from "react";
 import {
   Cake,
@@ -138,8 +139,10 @@ export function CelebrationPage() {
   const [wishesMap, setWishesMap] = useState<Record<string, CelebrationWish[]>>({});
   const [sendingWish, setSendingWish] = useState<string | null>(null);
 
+  const [loadError, setLoadError] = useState<string | null>(null);
   const fetchCelebrations = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [todayRes, upcomingRes] = await Promise.all([
         apiGet<CelebrationItem[]>("/celebrations/today"),
@@ -152,7 +155,7 @@ export function CelebrationPage() {
         setUpcomingCelebrations(upcomingRes.data);
       }
     } catch {
-      // handled by interceptor
+      setLoadError(tr("Failed to load celebrations"));
     } finally {
       setLoading(false);
     }
@@ -215,6 +218,8 @@ export function CelebrationPage() {
       </div>
     );
   }
+
+  if (loadError) return <ErrorNotice message={loadError} onRetry={fetchCelebrations} />;
 
   return (
     <div className="space-y-8">

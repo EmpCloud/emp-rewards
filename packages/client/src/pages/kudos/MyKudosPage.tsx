@@ -101,15 +101,9 @@ export function MyKudosPage() {
   const fetchKudos = useCallback(async (t: Tab, p: number) => {
     setLoading(true);
     try {
-      // Fetch all kudos and filter client-side by sender/receiver
-      // In production, the API would support filtering by sender_id/receiver_id
-      const res = await apiGet<any>("/kudos", { page: p, perPage: 50 });
+      const res = await apiGet<any>(`/kudos/${t}`, { page: p, perPage: 50 });
       if (res.success && res.data) {
-        const allKudos: (KudosItem & { reactions?: Reaction[] })[] = res.data.data || [];
-        const userId = user?.empcloudUserId;
-        const filtered = allKudos.filter((k) =>
-          t === "received" ? k.receiver_id === userId : k.sender_id === userId,
-        );
+        const filtered: (KudosItem & { reactions?: Reaction[] })[] = res.data.data || [];
         setKudosList(filtered);
         setTotalPages(res.data.totalPages || 1);
         // #18 — The /kudos endpoint now includes reactions per kudos so the

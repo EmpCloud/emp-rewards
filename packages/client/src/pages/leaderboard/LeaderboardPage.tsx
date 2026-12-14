@@ -1,3 +1,4 @@
+import { ErrorNotice } from "@/components/ErrorNotice";
 import { useState, useEffect } from "react";
 import { Trophy, Medal, Crown, ChevronDown, User } from "lucide-react";
 import { apiGet } from "@/api/client";
@@ -79,6 +80,8 @@ function PodiumCard({
 }
 
 export function LeaderboardPage() {
+  const [error, setError] = useState<string | null>(null);
+  const [rankError, setRankError] = useState<string | null>(null);
   const [period, setPeriod] = useState("monthly");
   const [data, setData] = useState<LeaderboardData | null>(null);
   const [myRank, setMyRank] = useState<any>(null);
@@ -92,27 +95,30 @@ export function LeaderboardPage() {
 
   async function fetchLeaderboard() {
     setLoading(true);
+    setError(null);
     try {
       const res = await apiGet<LeaderboardData>("/leaderboard", { period, page, perPage: 20 });
       if (res.success && res.data) {
         setData(res.data);
       }
     } catch {
-      // Use demo data on error
-      setData(getDemoData());
+      setData(null);
+      setError(tr("Failed to load leaderboard"));
     } finally {
       setLoading(false);
     }
   }
 
   async function fetchMyRank() {
+    setRankError(null);
     try {
       const res = await apiGet<any>("/leaderboard/my-rank", { period });
       if (res.success && res.data) {
         setMyRank(res.data);
       }
     } catch {
-      setMyRank({ rank: 4, total_points: 890, kudos_received: 32, kudos_sent: 18, badges_earned: 3, totalParticipants: 45 });
+      setMyRank(null);
+      setRankError(tr("Failed to load your rank"));
     }
   }
 
@@ -122,6 +128,8 @@ export function LeaderboardPage() {
 
   return (
     <div className="space-y-6">
+      {error && <ErrorNotice message={error} onRetry={fetchLeaderboard} />}
+      {rankError && <ErrorNotice message={rankError} onRetry={fetchMyRank} />}
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -272,7 +280,7 @@ export function LeaderboardPage() {
             </div>
           )}
 
-          {entries.length === 0 && (
+          {entries.length === 0 && !error && (
             <div className="rounded-lg border border-gray-200 bg-white p-12 text-center">
               <Trophy className="mx-auto h-12 w-12 text-gray-300" />
               <p className="mt-3 text-sm text-gray-500">{tr("No leaderboard data for this period yet.")}</p>
@@ -285,35 +293,3 @@ export function LeaderboardPage() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Demo data fallback
-// ---------------------------------------------------------------------------
-function getDemoData(): LeaderboardData {
-  const names = [
-    { first_name: "Ananya", last_name: "Sharma", designation: "Engineering Manager" },
-    { first_name: "Rahul", last_name: "Patel", designation: "Senior Developer" },
-    { first_name: "Priya", last_name: "Nair", designation: "Product Designer" },
-    { first_name: "Vikram", last_name: "Singh", designation: "DevOps Lead" },
-    { first_name: "Sneha", last_name: "Gupta", designation: "QA Engineer" },
-    { first_name: "Arjun", last_name: "Menon", designation: "Frontend Developer" },
-    { first_name: "Divya", last_name: "Krishnan", designation: "Data Analyst" },
-    { first_name: "Karthik", last_name: "Iyer", designation: "Backend Developer" },
-    { first_name: "Meera", last_name: "Joshi", designation: "HR Manager" },
-    { first_name: "Sanjay", last_name: "Reddy", designation: "Tech Lead" },
-  ];
-  return {
-    entries: names.map((n, i) => ({
-      user_id: i + 1,
-      rank: i + 1,
-      total_points: 1200 - i * 85,
-      kudos_received: 45 - i * 3,
-      kudos_sent: 30 - i * 2,
-      badges_earned: Math.max(1, 7 - i),
-      ...n,
-    })),
-    total: 10,
-    page: 1,
-    perPage: 20,
-    totalPages: 1,
-  };
-}

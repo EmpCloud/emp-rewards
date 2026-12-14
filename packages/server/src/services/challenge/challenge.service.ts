@@ -9,6 +9,7 @@ import { PointTransactionType } from "@emp-rewards/shared";
 import type { QueryResult } from "../../db/adapters/interface";
 import { AppError, NotFoundError } from "../../utils/errors";
 import { logger } from "../../utils/logger";
+import { attachProfiles } from "../user-profiles";
 import * as pointsService from "../points/points.service";
 import * as badgeService from "../badge/badge.service";
 
@@ -27,7 +28,7 @@ export interface Challenge {
   end_date: string;
   reward_points: number;
   reward_badge_id: string | null;
-  status: "upcoming" | "active" | "completed" | "cancelled";
+  status: "upcoming" | "active" | "ended" | "completed" | "cancelled";
   created_by: number;
   created_at: string;
   updated_at: string;
@@ -98,22 +99,33 @@ export async function createChallenge(
 // ---------------------------------------------------------------------------
 // listChallenges — filtered by status
 // ---------------------------------------------------------------------------
-export async function listChallenges(
-  orgId: number,
-  params: { status?: string; page?: number; perPage?: number },
-): Promise<QueryResult<Challenge>> {
-  const db = getDB();
-  const filters: Record<string, any> = { organization_id: orgId };
-  if (params.status) {
-    filters.status = params.status;
-  }
+// End dates are inclusive. Derive lifecycle at read time so a missed worker
+// cannot leave old challenges joinable or accidentally award their rewards.
+export function effectiveChallengeStatus(challenge: Pick<Challenge, "status" | "start_date" | "end_date">, today = new Date().toISOString().slice(0, 10)): Challenge["status"] {
+  if (challenge.status === "completed" || challenge.status === "cancelled") return challenge.status;
+  const day = (value: string | Date) => value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+  if (day(challenge.end_date) < today) return "ended";
+  return day(challenge.start_date) > today ? "upcoming" : "active";
+}
 
-  return db.findMany<Challenge>("challenges", {
-    page: params.page || 1,
-    limit: params.perPage || 20,
-    sort: { field: "start_date", order: "desc" },
-    filters,
-  });
+export async function listChallenges(orgId: number,
+  params: { status?: string; page?: number; perPage?: number }): Promise<QueryResult<Challenge>> {
+  const db = getDB();
+  const page = params.page || 1;
+  const limit = params.perPage || 20;
+  const source = `(SELECT challenges.*, CASE
+    WHEN status IN ('completed', 'cancelled') THEN status
+    WHEN end_date < CURDATE() THEN 'ended'
+    WHEN start_date > CURDATE() THEN 'upcoming' ELSE 'active' END as effective_status
+    FROM challenges WHERE organization_id = ?) c`;
+  const where = params.status ? "WHERE effective_status = ?" : "";
+  const bindings = params.status ? [orgId, params.status] : [orgId];
+  const [counts] = await db.raw<any>(`SELECT COUNT(*) as total FROM ${source} ${where}`, bindings);
+  const [rows] = await db.raw<any>(`SELECT * FROM ${source} ${where} ORDER BY start_date DESC, id ASC LIMIT ? OFFSET ?`,
+    [...bindings, limit, (page - 1) * limit]);
+  const total = Number(counts[0]?.total || 0);
+  return { data: (rows || []).map(({ effective_status, ...row }: any) => ({ ...row, status: effective_status })),
+    total, page, limit, totalPages: Math.ceil(total / limit) };
 }
 
 // ---------------------------------------------------------------------------
@@ -131,9 +143,8 @@ export async function getChallenge(
   }
 
   const [participants] = await db.raw<any>(
-    `SELECT cp.*, u.first_name, u.last_name, u.designation
+    `SELECT cp.*
      FROM challenge_participants cp
-     LEFT JOIN empcloud.users u ON u.id = cp.user_id
      WHERE cp.challenge_id = ?
      ORDER BY cp.current_value DESC, cp.completed_at ASC`,
     [id],
@@ -142,8 +153,8 @@ export async function getChallenge(
   const participantCount = (participants || []).length;
 
   return {
-    challenge,
-    participants: participants || [],
+    challenge: { ...challenge, status: effectiveChallengeStatus(challenge) },
+    participants: await attachProfiles(orgId, participants || []),
     participantCount,
   };
 }
@@ -163,7 +174,8 @@ export async function joinChallenge(
   if (!challenge || challenge.organization_id !== orgId) {
     throw new NotFoundError("Challenge", challengeId);
   }
-  if (challenge.status !== "active" && challenge.status !== "upcoming") {
+  const status = effectiveChallengeStatus(challenge);
+  if (status !== "active" && status !== "upcoming") {
     throw new AppError(400, "CHALLENGE_NOT_JOINABLE", "This challenge is no longer accepting participants");
   }
 
@@ -355,13 +367,12 @@ export async function getChallengeLeaderboard(
   }
 
   const [rows] = await db.raw<any>(
-    `SELECT cp.*, u.first_name, u.last_name, u.designation
+    `SELECT cp.*
      FROM challenge_participants cp
-     LEFT JOIN empcloud.users u ON u.id = cp.user_id
      WHERE cp.challenge_id = ?
      ORDER BY cp.current_value DESC, cp.completed_at ASC`,
     [challengeId],
   );
 
-  return rows || [];
+  return attachProfiles(orgId, rows || []);
 }

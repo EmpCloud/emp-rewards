@@ -10,6 +10,7 @@ import { getDB } from "../../db/adapters";
 import type { QueryResult } from "../../db/adapters/interface";
 import { NotFoundError } from "../../utils/errors";
 import { logger } from "../../utils/logger";
+import { attachProfiles, getUserProfiles } from "../user-profiles";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -186,16 +187,15 @@ export async function getTodayCelebrations(orgId: number): Promise<Celebration[]
   const today = new Date().toISOString().slice(0, 10);
 
   const [rows] = await db.raw<any>(
-    `SELECT c.*, u.first_name, u.last_name, u.email, u.designation,
+    `SELECT c.*,
        (SELECT COUNT(*) FROM celebration_wishes w WHERE w.celebration_id = c.id) as wish_count
      FROM celebrations c
-     LEFT JOIN empcloud.users u ON u.id = c.user_id
      WHERE c.organization_id = ? AND c.celebration_date = ?
      ORDER BY c.type ASC, c.created_at DESC`,
     [orgId, today],
   );
 
-  return rows || [];
+  return attachProfiles(orgId, rows || []);
 }
 
 // ---------------------------------------------------------------------------
@@ -209,10 +209,9 @@ export async function getUpcomingCelebrations(
   const today = new Date().toISOString().slice(0, 10);
 
   const [rows] = await db.raw<any>(
-    `SELECT c.*, u.first_name, u.last_name, u.email, u.designation,
+    `SELECT c.*,
        (SELECT COUNT(*) FROM celebration_wishes w WHERE w.celebration_id = c.id) as wish_count
      FROM celebrations c
-     LEFT JOIN empcloud.users u ON u.id = c.user_id
      WHERE c.organization_id = ?
        AND c.celebration_date > ?
        AND c.celebration_date <= DATE_ADD(?, INTERVAL ? DAY)
@@ -220,7 +219,7 @@ export async function getUpcomingCelebrations(
     [orgId, today, today, days],
   );
 
-  return rows || [];
+  return attachProfiles(orgId, rows || []);
 }
 
 // ---------------------------------------------------------------------------
@@ -240,10 +239,8 @@ export async function getCelebrationFeed(
     `SELECT c.id, c.organization_id, c.user_id, c.type as item_type, c.title,
        c.description, c.celebration_date as item_date, c.metadata,
        c.is_auto_generated, c.created_at,
-       u.first_name, u.last_name, u.email, u.designation,
        (SELECT COUNT(*) FROM celebration_wishes w WHERE w.celebration_id = c.id) as wish_count
      FROM celebrations c
-     LEFT JOIN empcloud.users u ON u.id = c.user_id
      WHERE c.organization_id = ?
        AND c.celebration_date >= DATE_SUB(NOW(), INTERVAL 7 DAY)
        AND c.celebration_date <= NOW()
@@ -256,13 +253,8 @@ export async function getCelebrationFeed(
     `SELECT k.id, k.organization_id, k.sender_id, k.receiver_id,
        'kudos' as item_type, k.message as title, k.message as description,
        DATE(k.created_at) as item_date, k.points, k.visibility,
-       k.is_anonymous, k.created_at,
-       su.first_name as sender_first_name, su.last_name as sender_last_name,
-       ru.first_name as receiver_first_name, ru.last_name as receiver_last_name,
-       ru.designation as receiver_designation
+       k.is_anonymous, k.created_at
      FROM kudos k
-     LEFT JOIN empcloud.users su ON su.id = k.sender_id
-     LEFT JOIN empcloud.users ru ON ru.id = k.receiver_id
      WHERE k.organization_id = ?
        AND k.visibility = 'public'
        AND k.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
@@ -271,7 +263,10 @@ export async function getCelebrationFeed(
   );
 
   // Combine and sort by date
-  const celebrations = (celebrationRows || []).map((c: any) => ({
+  const celebrationProfiles = await attachProfiles(orgId, celebrationRows || []);
+  const profiles = await getUserProfiles(orgId, (kudosRows || []).flatMap((k: any) => [k.sender_id, k.receiver_id]));
+  const users = new Map(profiles.map((u) => [Number(u.id), u]));
+  const celebrations = celebrationProfiles.map((c: any) => ({
     ...c,
     feed_type: c.item_type,
     sort_date: c.created_at,
@@ -279,6 +274,11 @@ export async function getCelebrationFeed(
 
   const kudos = (kudosRows || []).map((k: any) => ({
     ...k,
+    sender_first_name: k.is_anonymous ? undefined : users.get(Number(k.sender_id))?.first_name,
+    sender_last_name: k.is_anonymous ? undefined : users.get(Number(k.sender_id))?.last_name,
+    receiver_first_name: users.get(Number(k.receiver_id))?.first_name,
+    receiver_last_name: users.get(Number(k.receiver_id))?.last_name,
+    receiver_designation: users.get(Number(k.receiver_id))?.designation,
     feed_type: "kudos",
     sort_date: k.created_at,
   }));
@@ -309,10 +309,9 @@ export async function getCelebrationById(
   const db = getDB();
 
   const [rows] = await db.raw<any>(
-    `SELECT c.*, u.first_name, u.last_name, u.email, u.designation,
+    `SELECT c.*,
        (SELECT COUNT(*) FROM celebration_wishes w WHERE w.celebration_id = c.id) as wish_count
      FROM celebrations c
-     LEFT JOIN empcloud.users u ON u.id = c.user_id
      WHERE c.id = ? AND c.organization_id = ?`,
     [id, orgId],
   );
@@ -321,7 +320,7 @@ export async function getCelebrationById(
     throw new NotFoundError("Celebration", id);
   }
 
-  return rows[0];
+  return (await attachProfiles(orgId, [rows[0]]))[0];
 }
 
 // ---------------------------------------------------------------------------
@@ -365,15 +364,14 @@ export async function getWishes(
   await getCelebrationById(orgId, celebrationId);
 
   const [rows] = await db.raw<any>(
-    `SELECT w.*, u.first_name, u.last_name
+    `SELECT w.*
      FROM celebration_wishes w
-     LEFT JOIN empcloud.users u ON u.id = w.user_id
      WHERE w.celebration_id = ?
      ORDER BY w.created_at ASC`,
     [celebrationId],
   );
 
-  return rows || [];
+  return attachProfiles(orgId, rows || []);
 }
 
 // ---------------------------------------------------------------------------
