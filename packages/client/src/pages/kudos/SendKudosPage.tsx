@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Heart, Search, Send, ArrowLeft, Loader2 } from "lucide-react";
 import { apiPost, apiGet } from "@/api/client";
 import { cn } from "@/lib/utils";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 
 interface Employee {
   id: number;
@@ -103,7 +103,7 @@ export function SendKudosPage() {
       setSuccess(true);
       setTimeout(() => navigate("/feed"), 1500);
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || "Failed to send kudos");
+      setError(rewardsError(err, "Failed to send kudos"));
     } finally {
       setSubmitting(false);
     }

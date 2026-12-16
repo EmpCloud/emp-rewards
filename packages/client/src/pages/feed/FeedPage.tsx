@@ -470,11 +470,11 @@ export function FeedPage() {
                     <div>
                       <p className="text-sm font-medium text-gray-900">
                         <span className="font-semibold">
-                          {kudos.is_anonymous ? tr("Anonymous") : kudos.sender_name || `User #${kudos.sender_id}`}
+                          {kudos.is_anonymous ? tr("Anonymous") : kudos.sender_name || tr("User #{{id}}", { id: kudos.sender_id })}
                         </span>
                         <span className="text-gray-500">  {tr("recognized")} </span>
                         <span className="font-semibold">
-                          {kudos.receiver_name || `User #${kudos.receiver_id}`}
+                          {kudos.receiver_name || tr("User #{{id}}", { id: kudos.receiver_id })}
                         </span>
                       </p>
                       <p className="text-xs text-gray-400">{formatDate(kudos.created_at)}</p>
@@ -570,7 +570,7 @@ export function FeedPage() {
                         <div className="flex-1 min-w-0">
                           <p className="text-xs">
                             <span className="font-medium text-gray-900">
-                              {comment.user_name || `User #${comment.user_id}`}
+                              {comment.user_name || tr("User #{{id}}", { id: comment.user_id })}
                             </span>{" "}
                             <span className="text-gray-600">{comment.content}</span>
                           </p>

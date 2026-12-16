@@ -155,7 +155,7 @@ export function ManagerDashboardPage() {
                 <Tooltip
                   contentStyle={{ borderRadius: "8px", border: "1px solid #e5e7eb", fontSize: "12px" }}
                 />
-                <Bar dataKey="engagementScore" fill="#f59e0b" radius={[0, 4, 4, 0]} name="Engagement Score" />
+                <Bar dataKey="engagementScore" fill="#f59e0b" radius={[0, 4, 4, 0]} name={tr("Engagement Score")} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -216,8 +216,8 @@ export function ManagerDashboardPage() {
     : 0;
 
   const comparisonData = [
-    { name: "Your Team", score: dashboard.engagementScore },
-    { name: "Org Average", score: dashboard.orgAverageEngagement },
+    { name: tr("Your Team"), score: dashboard.engagementScore },
+    { name: tr("Org Average"), score: dashboard.orgAverageEngagement },
   ];
 
   return (
@@ -287,7 +287,7 @@ export function ManagerDashboardPage() {
               <XAxis dataKey="name" tick={{ fontSize: 12 }} stroke="#9ca3af" />
               <YAxis tick={{ fontSize: 11 }} stroke="#9ca3af" />
               <Tooltip contentStyle={{ borderRadius: "8px", border: "1px solid #e5e7eb", fontSize: "12px" }} />
-              <Bar dataKey="score" fill="#f59e0b" radius={[4, 4, 0, 0]} name="Score" />
+              <Bar dataKey="score" fill="#f59e0b" radius={[4, 4, 0, 0]} name={tr("Score")} />
             </BarChart>
           </ResponsiveContainer>
         </div>

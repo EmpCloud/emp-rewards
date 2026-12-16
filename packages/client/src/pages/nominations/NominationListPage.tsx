@@ -15,7 +15,7 @@ import {
 import { apiGet, apiPut } from "@/api/client";
 import { useAuthStore } from "@/lib/auth-store";
 import type { Nomination, NominationProgram, PaginatedResponse } from "@emp-rewards/shared";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
 
 // The list endpoint enriches each nomination with the resolved names.
@@ -111,7 +111,7 @@ export function NominationListPage() {
       );
       fetchNominations();
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || "Failed to review nomination");
+      setError(rewardsError(err, "Failed to review nomination"));
     } finally {
       setActionLoading(null);
     }
@@ -264,10 +264,10 @@ export function NominationListPage() {
                         </span>
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-700">
-                        {nom.nominator_name || `User #${nom.nominator_id}`}
+                        {nom.nominator_name || tr("User #{{id}}", { id: nom.nominator_id })}
                       </td>
                       <td className="px-6 py-4 text-sm text-gray-700">
-                        {nom.nominee_name || `User #${nom.nominee_id}`}
+                        {nom.nominee_name || tr("User #{{id}}", { id: nom.nominee_id })}
                       </td>
                       <td className="max-w-xs px-6 py-4">
                         <p className="truncate text-sm text-gray-600">{nom.reason}</p>

@@ -6,7 +6,7 @@ import { Swords, Trophy, Clock, Users, ArrowLeft, Loader2, CheckCircle2 } from "
 import { apiGet, apiPost } from "@/api/client";
 import { getUser } from "@/lib/auth-store";
 import { cn, formatDate } from "@/lib/utils";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 
 interface Challenge {
   id: string;
@@ -88,7 +88,7 @@ export function ChallengeDetailPage() {
       await apiPost(`/challenges/${id}/join`);
       await fetchChallenge();
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || "Failed to join challenge");
+      toast.error(rewardsError(err, "Failed to join challenge"));
     } finally {
       setJoining(false);
     }
@@ -101,7 +101,7 @@ export function ChallengeDetailPage() {
       await fetchChallenge();
     } catch (err: any) {
       console.error("Failed to refresh progress:", err);
-      toast.error(err.response?.data?.error?.message || "Failed to refresh progress. Please try again.");
+      toast.error(rewardsError(err, "Failed to refresh progress. Please try again."));
     } finally {
       setRefreshing(false);
     }

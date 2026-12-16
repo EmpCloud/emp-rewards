@@ -14,7 +14,7 @@ import {
 import { apiGet, apiPost } from "@/api/client";
 import { getUser } from "@/lib/auth-store";
 import type { NominationProgram, Nomination, PaginatedResponse } from "@emp-rewards/shared";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
 
 interface Employee {
@@ -173,7 +173,7 @@ export function NominationSubmitPage() {
       setSuccess(true);
       setTimeout(() => navigate("/nominations/list"), 1500);
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || "Failed to submit nomination");
+      setError(rewardsError(err, "Failed to submit nomination"));
     } finally {
       setSubmitting(false);
     }
@@ -191,8 +191,9 @@ export function NominationSubmitPage() {
           </div>
           <h2 className="mt-4 text-lg font-semibold text-gray-900">{tr("Nomination Submitted!")}</h2>
           <p className="mt-1 text-sm text-gray-500">
-            {selectedNominee?.first_name} {selectedNominee?.last_name}  {tr("has been nominated")}
-            {selectedProgram ? ` for ${selectedProgram.name}` : ""}.
+            {selectedProgram
+              ? tr("{{name}} has been nominated for {{program}}.", { name: `${selectedNominee?.first_name} ${selectedNominee?.last_name}`, program: selectedProgram.name })
+              : tr("{{name}} has been nominated.", { name: `${selectedNominee?.first_name} ${selectedNominee?.last_name}` })}
           </p>
         </div>
       </div>

@@ -173,7 +173,7 @@ function TrendDelta({ trends }: { trends: TrendPoint[] }) {
   const up = pct > 0;
   return (
     <span
-      title="vs previous period"
+      title={tr("vs previous period")}
       className={
         "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold " +
         (up
@@ -182,7 +182,7 @@ function TrendDelta({ trends }: { trends: TrendPoint[] }) {
       }
     >
       {up ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-      {Math.abs(pct)}%
+      {Math.abs(pct).toLocaleString(activeLocale())}%
     </span>
   );
 }
@@ -191,7 +191,7 @@ function TrendDelta({ trends }: { trends: TrendPoint[] }) {
 // cumulative totals (they don't have a natural "last 30 days" framing), so
 // the range only retunes the trends fetch — see RANGE_TO_TRENDS_PARAMS below.
 type Range = "7d" | "30d" | "90d" | "all";
-const RANGE_LABELS: Record<Range, string> = { "7d": "7d", "30d": "30d", "90d": "90d", all: "All" };
+const RANGE_LABELS: Record<Range, string> = { "7d": "7 days", "30d": "30 days", "90d": "90 days", all: "All" };
 
 const RANGE_TO_TRENDS_PARAMS: Record<Range, { interval: "day" | "week" | "month"; months: number }> = {
   "7d":  { interval: "day",   months: 1 },   // server clamps to ~30 days; "day" bucket gives 7+ points
@@ -317,7 +317,7 @@ export function AnalyticsPage() {
               );
             })}
           </div>
-          <p className="mt-1 text-[11px] text-gray-400">Filters the trends chart</p>
+          <p className="mt-1 text-[11px] text-gray-400">{tr("Filters the trends chart")}</p>
         </div>
       </div>
 
@@ -347,12 +347,12 @@ export function AnalyticsPage() {
           )}
           <div className="mb-4 flex items-start justify-between">
             <div>
-              <h3 className="text-sm font-semibold text-gray-900">Kudos Trends</h3>
+              <h3 className="text-sm font-semibold text-gray-900">{tr("Kudos Trends")}</h3>
               <p className="text-xs text-gray-500 mt-0.5">
-                {range === "7d" ? "Daily recognition volume — last 7 days"
-                  : range === "30d" ? "Daily recognition volume — last 30 days"
-                  : range === "90d" ? "Weekly recognition volume — last 90 days"
-                  : "Monthly recognition volume — all time"}
+                {range === "7d" ? tr("Daily recognition volume — last 7 days")
+                  : range === "30d" ? tr("Daily recognition volume — last 30 days")
+                  : range === "90d" ? tr("Weekly recognition volume — last 90 days")
+                  : tr("Monthly recognition volume — all time")}
               </p>
             </div>
             {trends.length > 0 && (
@@ -390,15 +390,15 @@ export function AnalyticsPage() {
                   fill="url(#kudosGradient)"
                   dot={{ fill: "#fff", stroke: "#f59e0b", strokeWidth: 2, r: 4 }}
                   activeDot={{ r: 6 }}
-                  name="Kudos"
+                  name={tr("Kudos")}
                 />
               </AreaChart>
             </ResponsiveContainer>
           ) : (
             <EmptyChart
               icon={TrendingUp}
-              title="No trend data yet"
-              hint="Once your team starts sending kudos, weekly volume will plot here."
+              title={tr("No trend data yet")}
+              hint={tr("Once your team starts sending kudos, weekly volume will plot here.")}
             />
           )}
         </div>
@@ -408,8 +408,8 @@ export function AnalyticsPage() {
             labels at small widths. */}
         <div className="rounded-xl border border-gray-200 bg-white p-5">
           <div className="mb-4">
-            <h3 className="text-sm font-semibold text-gray-900">Kudos by Category</h3>
-            <p className="text-xs text-gray-500 mt-0.5">Where recognition is flowing</p>
+            <h3 className="text-sm font-semibold text-gray-900">{tr("Kudos by Category")}</h3>
+            <p className="text-xs text-gray-500 mt-0.5">{tr("Where recognition is flowing")}</p>
           </div>
           {categories.length > 0 ? (
             <div className="flex items-center gap-6">
@@ -437,9 +437,9 @@ export function AnalyticsPage() {
                 </ResponsiveContainer>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
                   <p className="text-2xl font-bold text-gray-900">
-                    {categories.reduce((s, c) => s + c.kudos_count, 0).toLocaleString()}
+                    {categories.reduce((s, c) => s + c.kudos_count, 0).toLocaleString(activeLocale())}
                   </p>
-                  <p className="text-[10px] uppercase tracking-wide text-gray-400">Kudos</p>
+                  <p className="text-[10px] uppercase tracking-wide text-gray-400">{tr("Kudos")}</p>
                 </div>
               </div>
               <ul className="flex-1 space-y-2 min-w-0">
@@ -462,8 +462,8 @@ export function AnalyticsPage() {
           ) : (
             <EmptyChart
               icon={Sparkles}
-              title="No category breakdown yet"
-              hint="Send kudos with a category attached and they'll show up grouped here."
+              title={tr("No category breakdown yet")}
+              hint={tr("Send kudos with a category attached and they'll show up grouped here.")}
             />
           )}
         </div>
@@ -502,22 +502,22 @@ export function AnalyticsPage() {
       <div className="grid gap-6 lg:grid-cols-2">
         {errors.includes("Top Recognizers") ? <ErrorNotice message={tr("Failed to load Top Recognizers")} onRetry={fetchAll} /> : (
         <TopUserList
-          title="Top Recognizers"
-          subtitle="Most active kudos senders"
+          title={tr("Top Recognizers")}
+          subtitle={tr("Most active kudos senders")}
           icon={Trophy}
           users={topRecognizers}
           metricKey="kudos_count"
-          metricLabel="kudos sent"
+          metricLabel={tr("kudos sent")}
         />
         )}
         {errors.includes("Top Recognized") ? <ErrorNotice message={tr("Failed to load Top Recognized")} onRetry={fetchAll} /> : (
         <TopUserList
-          title="Top Recognized"
-          subtitle="Most recognized employees"
+          title={tr("Top Recognized")}
+          subtitle={tr("Most recognized employees")}
           icon={Heart}
           users={topRecognized}
           metricKey="kudos_count"
-          metricLabel="kudos received"
+          metricLabel={tr("kudos received")}
         />
         )}
       </div>
@@ -552,7 +552,7 @@ function TopUserList({
         </div>
       </div>
       {users.length === 0 ? (
-        <p className="px-5 py-12 text-center text-sm text-gray-400">No data yet</p>
+        <p className="px-5 py-12 text-center text-sm text-gray-400">{tr("No data yet")}</p>
       ) : (
         <ol className="divide-y divide-gray-100">
           {users.map((user, idx) => {
@@ -562,7 +562,7 @@ function TopUserList({
               <li key={user.user_id} className="flex items-center gap-3 px-5 py-3">
                 <span
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${rs.wrap}`}
-                  title={`Rank ${idx + 1}`}
+                  title={tr("Rank {{rank}}", { rank: (idx + 1).toLocaleString(activeLocale()) })}
                 >
                   {RankIcon ? <RankIcon className="h-3.5 w-3.5" /> : idx + 1}
                 </span>

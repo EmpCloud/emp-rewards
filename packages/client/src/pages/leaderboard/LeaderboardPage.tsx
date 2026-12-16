@@ -51,7 +51,7 @@ function PodiumCard({
   const heights = { 1: "h-36", 2: "h-28", 3: "h-24" };
   const name = entry.first_name
     ? `${entry.first_name} ${entry.last_name || ""}`
-    : entry.email || `User #${entry.user_id}`;
+    : entry.email || tr("User #{{id}}", { id: entry.user_id });
 
   return (
     <div className={`flex flex-col items-center ${place === 1 ? "order-2" : place === 2 ? "order-1" : "order-3"}`}>
@@ -218,7 +218,7 @@ export function LeaderboardPage() {
                   {rest.map((entry) => {
                     const name = entry.first_name
                       ? `${entry.first_name} ${entry.last_name || ""}`
-                      : entry.email || `User #${entry.user_id}`;
+                      : entry.email || tr("User #{{id}}", { id: entry.user_id });
                     return (
                       <tr key={entry.user_id} className="hover:bg-gray-50">
                         <td className="px-4 py-3">

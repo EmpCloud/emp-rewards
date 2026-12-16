@@ -28,6 +28,9 @@ type NotificationItem = {
   id: string;
   type: "kudos_received" | "badge_earned";
   message: string;
+  senderName?: string;
+  senderId?: number;
+  anonymous?: boolean;
   points?: number;
   created_at: string;
   link: string;
@@ -52,9 +55,10 @@ export function NotificationsPage() {
             items.push({
               id: `kudos-${k.id}`,
               type: "kudos_received",
-              message: k.is_anonymous
-                ? `Anonymous sent you kudos: "${k.message}"`
-                : `${k.sender_name || `User #${k.sender_id}`} sent you kudos: "${k.message}"`,
+              message: k.message,
+              senderName: k.sender_name,
+              senderId: k.sender_id,
+              anonymous: k.is_anonymous,
               points: k.points,
               created_at: k.created_at,
               link: `/kudos/${k.id}`,
@@ -69,9 +73,7 @@ export function NotificationsPage() {
             items.push({
               id: `badge-${b.id}`,
               type: "badge_earned",
-              message: b.awarded_reason
-                ? `You earned a badge: ${b.awarded_reason}`
-                : tr("You earned a new badge!"),
+              message: b.awarded_reason || "",
               created_at: b.created_at,
               link: "/badges/mine",
             });
@@ -144,7 +146,14 @@ export function NotificationsPage() {
                   <Icon className="h-5 w-5" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm text-gray-900">{item.message}</p>
+                  <p className="text-sm text-gray-900">{
+                    item.type === "kudos_received"
+                      ? tr('{{sender}} sent you kudos: "{{message}}"', {
+                          sender: item.anonymous ? tr("Anonymous") : item.senderName || tr("User #{{id}}", { id: item.senderId }),
+                          message: item.message,
+                        })
+                      : item.message ? tr("You earned a badge: {{reason}}", { reason: item.message }) : tr("You earned a new badge!")
+                  }</p>
                   <div className="flex items-center gap-2 mt-1">
                     <span className="text-xs text-gray-400">{formatDate(item.created_at)}</span>
                     {item.points != null && item.points > 0 && (

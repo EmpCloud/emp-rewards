@@ -5,7 +5,7 @@ import { apiGet, apiPut } from "@/api/client";
 import { useAuthStore } from "@/lib/auth-store";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { RewardRedemption, PaginatedResponse, RedemptionStatus } from "@emp-rewards/shared";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
 
 const STATUS_TABS: { label: string; value: string }[] = [
@@ -82,7 +82,8 @@ export function RedemptionListPage() {
       await apiPut(`/redemptions/${id}/${action}`);
       fetchRedemptions();
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || `Failed to ${action} redemption`);
+      const failure = { approve: "Failed to approve redemption", reject: "Failed to reject redemption", fulfill: "Failed to fulfill redemption" }[action];
+      setError(rewardsError(err, failure));
     } finally {
       setActionLoading(null);
     }
@@ -97,7 +98,7 @@ export function RedemptionListPage() {
       await apiPut(`/redemptions/${id}/cancel`);
       fetchRedemptions();
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || "Failed to cancel redemption");
+      setError(rewardsError(err, "Failed to cancel redemption"));
     } finally {
       setActionLoading(null);
     }

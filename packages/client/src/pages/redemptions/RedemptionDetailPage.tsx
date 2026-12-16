@@ -16,7 +16,7 @@ import {
 import { apiGet, apiPut } from "@/api/client";
 import { useAuthStore } from "@/lib/auth-store";
 import type { RewardRedemption, RewardCatalogItem } from "@emp-rewards/shared";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
 
 const STATUS_CONFIG: Record<string, { icon: typeof Clock; color: string; bg: string; label: string }> = {
@@ -76,7 +76,8 @@ export function RedemptionDetailPage() {
       await apiPut(`/redemptions/${id}/${action}`);
       fetchData();
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || `Failed to ${action}`);
+      const failure = { approve: "Failed to approve redemption", reject: "Failed to reject redemption", fulfill: "Failed to fulfill redemption", cancel: "Failed to cancel redemption" }[action];
+      setError(rewardsError(err, failure));
     } finally {
       setActionLoading(false);
     }

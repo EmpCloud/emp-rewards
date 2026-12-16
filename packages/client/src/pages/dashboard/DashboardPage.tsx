@@ -190,7 +190,7 @@ export function DashboardPage() {
             </div>
             <div>
               <h1 className="text-xl font-bold tracking-tight text-gray-900">
-                {tr("Welcome back,")} {user?.firstName || "there"}!
+                {user?.firstName ? tr("Welcome back, {{name}}!", { name: user.firstName }) : tr("Welcome back!")}
               </h1>
               <p className="text-sm text-gray-500">
                 {tr(roleLabel)} · {tr("Here's your recognition overview.")}
@@ -343,7 +343,7 @@ export function DashboardPage() {
             </div>
             <p className="mt-4 text-sm font-medium text-gray-900">{tr("No recognition yet")}</p>
             <p className="mx-auto mt-1 max-w-xs text-sm text-gray-500">
-              Kick things off by sending kudos to a teammate — it only takes a moment.
+              {tr("Kick things off by sending kudos to a teammate — it only takes a moment.")}
             </p>
             <button
               onClick={() => navigate("/kudos/send")}
@@ -375,11 +375,11 @@ export function DashboardPage() {
                   <div className="min-w-0 flex-1">
                     <p className="text-sm text-gray-900">
                       <span className="font-semibold">
-                        {kudos.is_anonymous ? tr("Anonymous") : kudos.sender_name || `User #${kudos.sender_id}`}
+                        {kudos.is_anonymous ? tr("Anonymous") : kudos.sender_name || tr("User #{{id}}", { id: kudos.sender_id })}
                       </span>
                       <span className="text-gray-500"> {tr("recognized")} </span>
                       <span className="font-semibold">
-                        {kudos.receiver_name || `User #${kudos.receiver_id}`}
+                        {kudos.receiver_name || tr("User #{{id}}", { id: kudos.receiver_id })}
                       </span>
                     </p>
                     <p className="mt-0.5 truncate text-sm text-gray-500">{kudos.message}</p>
