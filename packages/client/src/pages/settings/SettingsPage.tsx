@@ -4,7 +4,7 @@ import { apiGet, apiPut, apiPost, apiDelete } from "@/api/client";
 import { useAuthStore } from "@/lib/auth-store";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import toast from "react-hot-toast";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError, rewardsMessage } from "@/lib/i18n";
 
 interface RecognitionSettings {
   id: string;
@@ -174,7 +174,7 @@ export function SettingsPage() {
         toast.success(tr("Settings saved"));
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || "Failed to save settings");
+      toast.error(rewardsError(err, "Failed to save settings"));
     } finally {
       setSaving(false);
     }
@@ -196,7 +196,7 @@ export function SettingsPage() {
         toast.success(tr("Slack settings saved"));
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || "Failed to save Slack settings");
+      toast.error(rewardsError(err, "Failed to save Slack settings"));
     } finally {
       setSavingSlack(false);
     }
@@ -214,12 +214,12 @@ export function SettingsPage() {
         webhook_url: slackConfig.slack_webhook_url,
       });
       if (res.success && res.data) {
-        setTestResult({ success: true, message: res.data.message || "Connection successful!" });
+        setTestResult({ success: true, message: rewardsMessage(res.data.message, "Connection successful!") });
       }
     } catch (err: any) {
       setTestResult({
         success: false,
-        message: err.response?.data?.error?.message || "Connection failed. Check the webhook URL.",
+        message: rewardsError(err, "Connection failed. Check the webhook URL."),
       });
     } finally {
       setTestingWebhook(false);
@@ -242,7 +242,7 @@ export function SettingsPage() {
         toast.success(tr("Teams settings saved"));
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || "Failed to save Teams settings");
+      toast.error(rewardsError(err, "Failed to save Teams settings"));
     } finally {
       setSavingTeams(false);
     }
@@ -260,12 +260,12 @@ export function SettingsPage() {
         webhook_url: teamsConfig.teams_webhook_url,
       });
       if (res.success && res.data) {
-        setTeamsTestResult({ success: true, message: res.data.message || "Connection successful!" });
+        setTeamsTestResult({ success: true, message: rewardsMessage(res.data.message, "Connection successful!") });
       }
     } catch (err: any) {
       setTeamsTestResult({
         success: false,
-        message: err.response?.data?.error?.message || "Connection failed. Check the webhook URL.",
+        message: rewardsError(err, "Connection failed. Check the webhook URL."),
       });
     } finally {
       setTestingTeams(false);
@@ -325,7 +325,7 @@ export function SettingsPage() {
         } else if (lower.includes("already subscribed")) {
           friendly = "You're already subscribed to push notifications.";
         }
-        toast.error(friendly);
+        toast.error(tr(friendly));
       }
     } finally {
       setSubscribingPush(false);
@@ -355,10 +355,10 @@ export function SettingsPage() {
     try {
       const res = await apiPost<{ message: string; sent: number; total: number }>("/push/test");
       if (res.success && res.data) {
-        toast.success(res.data.message);
+        toast.success(tr("Test notification sent to {{sent}} of {{total}} device(s).", { sent: res.data.sent, total: res.data.total }));
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || "Failed to send test notification");
+      toast.error(rewardsError(err, "Failed to send test notification"));
     } finally {
       setTestingPush(false);
     }
@@ -395,7 +395,7 @@ export function SettingsPage() {
       }
       closeCatForm();
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || "Failed to save category");
+      toast.error(rewardsError(err, "Failed to save category"));
     } finally {
       setSavingCategory(false);
     }
@@ -409,7 +409,7 @@ export function SettingsPage() {
       setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, is_active: false } : c)));
       toast.success(tr("Category deactivated"));
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || "Failed to delete category");
+      toast.error(rewardsError(err, "Failed to delete category"));
     }
   }
 

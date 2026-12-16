@@ -5,7 +5,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { apiGet, apiPost, apiDelete, apiPut } from "@/api/client";
 import { getUser } from "@/lib/auth-store";
 import { cn, formatDate, getInitials } from "@/lib/utils";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 
 interface KudosItem {
   id: string;
@@ -75,7 +75,7 @@ export function MyKudosPage() {
       setDeletingKudos(null);
       await fetchKudos(tab, page);
     } catch (err: any) {
-      setDeleteError(err.response?.data?.error?.message || tr("Failed to delete kudos"));
+      setDeleteError(rewardsError(err, "Failed to delete kudos"));
     } finally {
       setDeleteLoading(false);
     }
@@ -92,7 +92,7 @@ export function MyKudosPage() {
       setKudosList((items) => items.map((item) => item.id === editingKudos.id ? { ...item, message } : item));
       setEditingKudos(null);
     } catch (err: any) {
-      setEditError(err.response?.data?.error?.message || tr("Failed to edit kudos"));
+      setEditError(rewardsError(err, "Failed to edit kudos"));
     } finally {
       setEditLoading(false);
     }
@@ -281,7 +281,7 @@ export function MyKudosPage() {
                         {tab === "received" ? (
                           <>
                             <span className="font-semibold">
-                              {kudos.is_anonymous ? tr("Anonymous") : kudos.sender_name || `User #${kudos.sender_id}`}
+                              {kudos.is_anonymous ? tr("Anonymous") : kudos.sender_name || tr("User #{{id}}", { id: kudos.sender_id })}
                             </span>
                             <span className="text-gray-500">  {tr("sent you kudos")}</span>
                           </>
@@ -289,7 +289,7 @@ export function MyKudosPage() {
                           <>
                             <span className="text-gray-500">{tr("You recognized")} </span>
                             <span className="font-semibold">
-                              {kudos.receiver_name || `User #${kudos.receiver_id}`}
+                              {kudos.receiver_name || tr("User #{{id}}", { id: kudos.receiver_id })}
                             </span>
                           </>
                         )}

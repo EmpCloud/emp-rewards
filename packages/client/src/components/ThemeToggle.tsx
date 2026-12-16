@@ -6,9 +6,9 @@ export function ThemeToggle() {
   const { theme, setTheme } = useTheme();
 
   const options = [
-    { value: "light" as const, icon: Sun, label: "Light" },
-    { value: "dark" as const, icon: Moon, label: "Dark" },
-    { value: "system" as const, icon: Monitor, label: "System" },
+    { value: "light" as const, icon: Sun, label: "Light", accessibleLabel: "Light theme" },
+    { value: "dark" as const, icon: Moon, label: "Dark", accessibleLabel: "Dark theme" },
+    { value: "system" as const, icon: Monitor, label: "System", accessibleLabel: "System theme" },
   ];
 
   return (
@@ -21,7 +21,7 @@ export function ThemeToggle() {
             key={opt.value}
             onClick={() => setTheme(opt.value)}
             title={tr(opt.label)}
-            aria-label={`${opt.label} theme`}
+            aria-label={tr(opt.accessibleLabel)}
             className={`rounded-md p-1.5 transition-colors ${
               active
                 ? "bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-white"

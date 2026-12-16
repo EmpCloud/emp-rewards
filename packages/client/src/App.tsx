@@ -23,7 +23,7 @@ function SSOGate({ children }: { children: React.ReactNode }) {
   const login = useAuthStore((s) => s.login);
   const [ssoToken] = useState(() => extractSSOToken());
   const [ready, setReady] = useState(!ssoToken); // ready immediately if no SSO token
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
 
   useEffect(() => {
     if (!ssoToken) return;
@@ -51,7 +51,7 @@ function SSOGate({ children }: { children: React.ReactNode }) {
       } catch (err: any) {
         if (cancelled) return;
         console.error("SSO exchange failed:", err);
-        setError(tr("SSO login failed. Please try logging in manually."));
+        setError(true);
         setReady(true);
       }
     })();
@@ -64,7 +64,7 @@ function SSOGate({ children }: { children: React.ReactNode }) {
     return (
       <div className="flex h-screen items-center justify-center">
         <div className="text-center">
-          <p className="text-red-600 mb-4">{error}</p>
+          <p className="text-red-600 mb-4">{tr("SSO login failed. Please try logging in manually.")}</p>
           <a href="/login" className="text-brand-600 underline">{tr("Go to login")}</a>
         </div>
       </div>
@@ -74,9 +74,9 @@ function SSOGate({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const { i18n } = useTranslation();
+  useTranslation();
   return (
-    <SSOGate key={i18n.resolvedLanguage || i18n.language}>
+    <SSOGate>
     <Suspense fallback={<PageLoader />}>
       <Routes>
         {/* Root redirect */}

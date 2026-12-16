@@ -4,7 +4,7 @@ import { apiGet, apiPost } from "@/api/client";
 import { useAuthStore } from "@/lib/auth-store";
 import type { RewardCatalogItem, PointBalance, PaginatedResponse } from "@emp-rewards/shared";
 import { REWARD_CATEGORIES } from "@emp-rewards/shared";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
 
 export function RewardCatalogPage() {
@@ -88,7 +88,7 @@ export function RewardCatalogPage() {
       setAddForm({ name: "", description: "", category: "gift_card", points_cost: 500, quantity_available: "", image_url: "" });
       fetchRewards();
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || "Failed to add reward");
+      setError(rewardsError(err, "Failed to add reward"));
     } finally {
       setAddingReward(false);
     }
@@ -110,7 +110,7 @@ export function RewardCatalogPage() {
       fetchBalance();
       fetchRewards();
     } catch (err: any) {
-      const msg = err.response?.data?.error?.message || "Failed to redeem reward";
+      const msg = rewardsError(err, "Failed to redeem reward");
       setError(msg);
       window.setTimeout(() => setError(null), 5000);
     } finally {
@@ -352,7 +352,7 @@ export function RewardCatalogPage() {
                       >
                         {reward.quantity_available <= 0
                           ? tr("Out of stock")
-                          : `${reward.quantity_available} left`}
+                          : tr("{{count}} left", { count: reward.quantity_available })}
                       </span>
                     )}
                   </div>

@@ -4,7 +4,7 @@ import { Target, Plus, Trash2, Edit3, Loader2 } from "lucide-react";
 import { apiGet, apiPost, apiPut, apiDelete } from "@/api/client";
 import { getUser } from "@/lib/auth-store";
 import { cn } from "@/lib/utils";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 
 interface MilestoneRule {
   id: string;
@@ -91,7 +91,7 @@ export function MilestoneRulesPage() {
       resetForm();
       await fetchRules();
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || `Failed to ${editingId ? tr("update") : tr("create")} rule`);
+      toast.error(rewardsError(err, editingId ? "Failed to update rule" : "Failed to create rule"));
     } finally {
       setSaving(false);
     }

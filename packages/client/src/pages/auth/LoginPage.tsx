@@ -4,7 +4,7 @@ import { Trophy, Eye, EyeOff, Loader2, Clock } from "lucide-react";
 import { useLogin } from "@/api/hooks";
 import { useAuthStore } from "@/lib/auth-store";
 import toast from "react-hot-toast";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError, rewardsMessage } from "@/lib/i18n";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 
 const FEATURES = [
@@ -37,10 +37,10 @@ export function LoginPage() {
         toast.success(`${tr("Welcome back")}, ${res.data.user.firstName}!`);
         navigate("/dashboard");
       } else {
-        toast.error(tr(res.error?.message || "Login failed"));
+        toast.error(rewardsMessage(res.error?.message, "Login failed"));
       }
     } catch (err: any) {
-      toast.error(tr(err.response?.data?.error?.message || "Login failed. Check your credentials."));
+      toast.error(rewardsError(err, "Login failed. Check your credentials."));
     }
   }
 

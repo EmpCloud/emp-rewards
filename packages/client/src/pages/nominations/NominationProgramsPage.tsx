@@ -17,7 +17,7 @@ import { apiGet, apiPost, apiPut, apiDelete } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useAuthStore } from "@/lib/auth-store";
 import type { NominationProgram, PaginatedResponse, NominationFrequency } from "@emp-rewards/shared";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
 
 const FREQUENCY_LABELS: Record<string, string> = {
@@ -52,7 +52,7 @@ export function NominationProgramsPage() {
       setDeletingProgram(null);
       await fetchPrograms();
     } catch (err: any) {
-      setDeleteError(err.response?.data?.error?.message || tr("Failed to delete program"));
+      setDeleteError(rewardsError(err, "Failed to delete program"));
     } finally {
       setDeleteLoading(false);
     }
@@ -150,7 +150,7 @@ export function NominationProgramsPage() {
       resetForm();
       fetchPrograms();
     } catch (err: any) {
-      setError(err.response?.data?.error?.message || "Failed to save program");
+      setError(rewardsError(err, "Failed to save program"));
     } finally {
       setFormLoading(false);
     }

@@ -4,7 +4,7 @@ import { apiGet, apiPost, apiPut, apiDelete } from "@/api/client";
 import { getUser } from "@/lib/auth-store";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 
 interface Badge {
   id: string;
@@ -98,7 +98,7 @@ export function BadgeListPage() {
     setFormError(null);
 
     if (!formName.trim()) {
-      setFormError("Name is required");
+      setFormError(tr("Name is required"));
       return;
     }
 
@@ -122,7 +122,7 @@ export function BadgeListPage() {
       resetForm();
       await fetchBadges();
     } catch (err: any) {
-      setFormError(err.response?.data?.error?.message || "Failed to save badge");
+      setFormError(rewardsError(err, "Failed to save badge"));
     } finally {
       setFormSubmitting(false);
     }

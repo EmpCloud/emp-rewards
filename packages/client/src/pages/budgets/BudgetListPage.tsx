@@ -3,7 +3,7 @@ import { Wallet, Plus, X, ChevronDown, DollarSign, TrendingUp, Pencil, Trash2, L
 import { apiGet, apiPost, apiPut, apiDelete } from "@/api/client";
 import { useAuthStore } from "@/lib/auth-store";
 import toast from "react-hot-toast";
-import { tr } from "@/lib/i18n";
+import { tr, rewardsError } from "@/lib/i18n";
 import { activeLocale } from "@/lib/utils";
 
 interface Budget {
@@ -221,7 +221,7 @@ export function BudgetListPage() {
         resetForm();
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || "Failed to create budget");
+      toast.error(rewardsError(err, "Failed to create budget"));
     } finally {
       setSubmitting(false);
     }
@@ -276,7 +276,7 @@ export function BudgetListPage() {
         setEditing(null);
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || "Failed to update budget");
+      toast.error(rewardsError(err, "Failed to update budget"));
     } finally {
       setSavingEdit(false);
     }
@@ -291,7 +291,7 @@ export function BudgetListPage() {
       toast.success(tr("Budget deleted"));
       setDeleting(null);
     } catch (err: any) {
-      toast.error(err.response?.data?.error?.message || "Failed to delete budget");
+      toast.error(rewardsError(err, "Failed to delete budget"));
     } finally {
       setDeletingBusy(false);
     }
@@ -388,7 +388,7 @@ export function BudgetListPage() {
                 onChange={(e) => setForm((f) => ({ ...f, total_amount: e.target.value }))}
                 required
                 min={1}
-                placeholder="e.g. 5000"
+                placeholder="5000"
                 className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-amber-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
               />
             </div>
